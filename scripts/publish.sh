@@ -12,7 +12,7 @@ if [[ "$tag" == nightly ]] && gh release view nightly -R "$repo" >/dev/null 2>&1
   gh api -X PATCH "repos/$repo/git/refs/tags/nightly" -f sha="$sha" -F force=true >/dev/null
   gh release edit nightly -R "$repo" --prerelease --notes "$notes" --title Nightly
 else
-  args=()
-  if [[ "$tag" == nightly || "$tag" == *-* ]]; then args=(--prerelease --latest=false); fi
-  gh release create "$tag" -R "$repo" --target "$sha" --title "Elide for Rex · $tag" --notes "$notes" "${args[@]}" "${files[@]}"
+  set --
+  if [[ "$tag" == nightly || "$tag" == *-* ]]; then set -- --prerelease --latest=false; fi
+  gh release create "$tag" -R "$repo" --target "$sha" --title "Elide for Rex · $tag" --notes "$notes" "$@" "${files[@]}"
 fi
