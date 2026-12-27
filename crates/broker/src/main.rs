@@ -61,6 +61,31 @@ fn run() -> Result<(), String> {
     println!("{PROTOCOL}");
     return Ok(());
   }
+  if (2..=3).contains(&args.len()) && args[0] == "coverage-report" {
+    let artifact = elide_project_session::coverage::read(Path::new(&args[1]))?.ok_or("Missing coverage report")?;
+    let selected = args.get(2).and_then(|arg| arg.to_str());
+    let files: Vec<_> = artifact
+      .files
+      .iter()
+      .map(|file| {
+        let mut entry = json!({
+          "path": file.path, "engine": file.engine, "digest": file.source_digest,
+          "covered": file.lines.iter().filter(|line| line.covered).count(),
+          "total": file.lines.len(),
+          "first_miss": file.lines.iter().find(|line| !line.covered).map(|line| line.line),
+        });
+        if selected == Some(&file.path) {
+          entry["lines"] = json!(file.lines);
+        }
+        entry
+      })
+      .collect();
+    println!(
+      "{}",
+      json!({"complete":artifact.complete,"summary":artifact.summary(true),"files":files})
+    );
+    return Ok(());
+  }
   if args.len() == 3 && args[0] == "watch" {
     let interval = args[2]
       .to_str()
@@ -532,9 +557,7 @@ fn dispatch(request: Request, sessions: &Sessions, serial: &AtomicUsize, project
       if sessions.len() >= MAX_SESSIONS {
         return Err("Session limit reached (8)".into());
       }
-      let executable = std::env::current_exe()
-        .map_err(err)?
-        .with_file_name("elide-rex-worker");
+      let executable = std::env::current_exe().map_err(err)?.with_file_name("elide-rex-worker");
       let worker = Worker::spawn(&executable, &sdk)?;
       let id = format!("{}-{}", std::process::id(), serial.fetch_add(1, Ordering::Relaxed));
       sessions.insert(

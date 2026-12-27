@@ -1,7 +1,9 @@
 -- Rex 1.1 preview. The block owns navigation, the broker owns project state.
 local actions = {
   { "Project tests", "tests" },
+  { "Coverage", "coverage" },
   { "Debug", "debug" },
+  { "Watch paused source", "paused" },
   { "Build", "build" },
   { "Run", "run" },
   { "Install dependencies", "install" },
@@ -79,7 +81,7 @@ local function draw(self, screen)
   end
   local summary = self.summary or {}
   line(1, "Elide  ·  " .. (summary.root or self.options.dir or "Workspace"), heading)
-  local run = summary.runs and summary.runs[1]
+  local run = summary.runs and summary.runs[#summary.runs]
   local status = run and string.format("%s   %d passed   %d failed", run.status, run.passed, run.failed)
   line(2, self.message or status or "No recent project tests", muted)
   local detail = type(summary.debug) == "table" and ("Debugger  ·  " .. summary.debug.state)

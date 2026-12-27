@@ -7,6 +7,7 @@ import shlex
 from project import link_command, legacy_socket, source, summary
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 from surface import run
@@ -28,7 +29,8 @@ def project():
 def main(args):
     if not args or args == ["--help"]:
         print("""elide-rex <Elide command> [options]
-elide-rex link URL | diagnostics < compiler.log | source FILE | summary | workspace | tests [subject] | debug [source] | notebook [language]
+elide-rex coverage [--json] | inspect FILE [LINE [COLUMN]]
+elide-rex link URL | diagnostics < compiler.log | source FILE | summary | workspace | tests [subject] | paused | debug [source] | notebook [language]
 elide-rex compose FILE | android COMMAND | ios COMMAND | broker [request]
 Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         return 0
@@ -41,6 +43,11 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
     tools = DIST.parent / "plugin" / "tools.lua"
     if mode == "diagnostics":
         os.execvp("lua", ["lua", str(tools), mode, str(root)])
+    if mode in ("coverage", "inspect"):
+        from inspector import show
+
+        show(root, args)
+        return 0
     location = []
     if mode == "link":
         if len(rest) != 1:
@@ -51,6 +58,9 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
             rest, location = rest[:1], rest[1:]
         os.chdir(root)
     if mode == "source":
+        if len(rest) in (2, 3):
+            location = [str(max(1, int(v))) for v in rest[1:]] + [""]
+            rest = rest[:1]
         if len(rest) != 1:
             raise SystemExit("Expected a file relative to the project root")
         cmd = shlex.split(os.getenv("VISUAL") or os.getenv("EDITOR") or "vi")
@@ -66,7 +76,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         os.execvp(
             "rex", ["rex", "window", "new", "Elide · " + root.name, "-c", str(root)]
         )
-    if mode in ("tests", "debug", "notebook", "broker", "compose", "summary"):
+    if mode in ("tests", "debug", "notebook", "broker", "compose", "summary", "paused"):
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
         broker = str(DIST / "elide-rex-broker")
         if mode == "broker":
@@ -74,6 +84,11 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         if not runtime:
             raise SystemExit("Set ELIDE_RUNTIME to your Elide binary")
         runtime = os.path.abspath(runtime)
+        if mode == "paused":
+            from paused import observe
+
+            observe(broker, STATE, root, runtime)
+            return 0
         if mode == "summary":
             print(json.dumps(summary(broker, STATE, root, runtime)))
             return 0
@@ -114,11 +129,46 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
                 str(root),
                 *rest,
             ]
-    return run([runtime or ELIDE, *args])
+
+    def follow(url):
+        route = link_command(root, tools, url)
+        if route[0] == "source":
+            route = ["inspect", *route[1:]]
+        if route[0] not in (
+            "inspect",
+            "help",
+            "debug",
+            "tests",
+            "project",
+            "toolchain",
+        ):
+            raise ValueError("Use elide-rex link explicitly for this action")
+        block = os.getenv("REX_BLOCK")
+        if not block:
+            raise ValueError("Open links from a Rex pane")
+
+        command = [
+            "rex",
+            "split",
+            "-b",
+            block,
+            "-c",
+            str(root),
+            "--shell=none",
+            "--",
+            sys.executable,
+            str(Path(__file__).resolve()),
+            *route,
+        ]
+        result = subprocess.run(command, capture_output=True, timeout=8)
+        if result.returncode:
+            raise ValueError(result.stderr.decode(errors="replace").strip())
+
+    return run([runtime or ELIDE, *args], follow)
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except OSError as error:
+    except (OSError, ValueError) as error:
         sys.exit(str(error))

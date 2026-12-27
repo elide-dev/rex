@@ -2,11 +2,13 @@
 
 import errno
 import json
+import math
 import os
 import pty
 import re
 import select
 import signal
+import subprocess
 import termios
 import textwrap
 import tty
@@ -23,23 +25,42 @@ def packet(verb, **payload):
     )
 
 
+STATUS = b"\x1b]7501;"
+
+
 def packets(buffer):
-    """Keep partial APCs between reads, including a split introducer."""
+    """Keep split APC and OSC 7501 packets between reads."""
     while buffer:
-        start = buffer.find(PREFIX)
-        if start == -1:
-            keep = next(
+        starts = [buffer.find(p) for p in (PREFIX, STATUS)]
+        start = min((idx for idx in starts if idx >= 0), default=-1)
+        if start < 0:
+            keep = max(
                 (
                     i
-                    for i in range(len(PREFIX) - 1, 0, -1)
-                    if buffer.endswith(PREFIX[:i])
+                    for p in (PREFIX, STATUS)
+                    for i in range(1, len(p))
+                    if buffer.endswith(p[:i])
                 ),
-                0,
+                default=0,
             )
             start = len(buffer) - keep
         if start:
             yield None, bytes(buffer[:start])
             del buffer[:start]
+            continue
+        if not buffer.startswith((STATUS, PREFIX)):
+            return
+        if buffer.startswith(STATUS):
+            end = re.search(rb"\x07|\x1b\\", buffer)
+            if not end:
+                if len(buffer) > 4096:
+                    del buffer[: len(STATUS)]
+                    continue
+                return
+            status = bytes(buffer[: end.end()])
+            del buffer[: end.end()]
+            if len(status) <= 4096:
+                yield b"status", status
             continue
         stop = buffer.find(END)
         if stop < 0:
@@ -78,6 +99,50 @@ def clipped(text, cols):
     return text
 
 
+def chart_rows(key, props, width):
+    data = props.get("points") or props.get("series") or []
+    values = [p.get("value", p.get("y")) if isinstance(p, dict) else p for p in data]
+    values = [
+        v if isinstance(v, (float, int)) and math.isfinite(v) else None for v in values
+    ]
+    numbers = [v for v in values if v is not None]
+    if not numbers:
+        return
+    minimum, maximum = min(numbers), max(numbers)
+    unit = props.get(
+        "yUnit", props.get("unit", "ms" if props.get("role") == "latency-spark" else "")
+    )
+    yield key, label(props.get("summary")) or "Chart", None
+    # Bucket by peak so one slow request remains visible in a narrow pane.
+    size = max(1, width - 4)
+    step = max(1, math.ceil(len(values) / size))
+    bars = []
+    for i in range(0, len(values), step):
+        peak = max((v for v in values[i : i + step] if v is not None), default=None)
+        bars.append(
+            " "
+            if peak is None
+            else "▁▂▃▄▅▆▇█"[round(7 * (peak - minimum) / (maximum - minimum or 1))]
+        )
+    yield key, "".join(bars), None
+    yield (
+        key,
+        f"min {minimum:g}{unit}   max {maximum:g}{unit}   last {numbers[-1]:g}{unit}",
+        None,
+    )
+    if props.get("kind") == "scatter":
+        for point, value in zip(data, values):
+            if value is None or not isinstance(point, dict) or "id" not in point:
+                continue
+            ident = point["id"]
+            marker = "● " if ident == props.get("selected") else "  "
+            yield (
+                key,
+                marker + str(point.get("label") or ident) + f"  {value:g}{unit}",
+                dict(ev="select", id=key, item=ident),
+            )
+
+
 class View:
     def __init__(self):
         self.nodes = {}
@@ -85,9 +150,12 @@ class View:
         self.parents = {}
         self.title = "Elide"
         self.sf = None
+        self.width = 80
+        self.flow = False
         self.offset = 0
         self.lines = []
         self.cursor = None
+        self.notice = ""
         self.chunks = bytearray()
 
     def attach(self, key, parent, before):
@@ -187,13 +255,15 @@ class View:
                     term="rex",
                     cols=cols,
                     credits=2,
-                    kinds="row col text button table list item tabs input picker scroll stats badge code markdown".split(),
+                    features=["flow"],
+                    kinds="row col text button table chart list item tabs input picker scroll stats badge code markdown".split(),
                 )
             if msg.get("q") == "blobs":
                 return packet(b"r", r="blobs", have=[])
         elif verb == b"o":
             self.__init__()
             self.sf = msg["id"]
+            self.flow = msg.get("mode") == "flow"
             self.title = msg.get("title", "Elide")
         elif verb == b"f":
             for op in msg["ops"]:
@@ -204,12 +274,19 @@ class View:
         kind, p = self.nodes.get(key, ("root", {}))
         if p.get("hidden"):
             return
+        if kind == "chart":
+            yield from chart_rows(key, p, self.width)
+            return
         event = None
         text = label(p.get("spans")) or label(p.get("text")) or label(p.get("label"))
         if kind == "button":
             text = "[" + (text or label(p.get("title") or p.get("icon"))) + "]"
             if not p.get("disabled"):
-                event = dict(ev="action", id=key, act="click")
+                action = (p.get("actions") or {}).get("click", "click")
+                if action == "open" and str(p.get("href", "")).startswith("elide://"):
+                    event = {"href": p["href"]}
+                else:
+                    event = dict(ev="action", id=key, act=action)
         if kind == "item":
             event = dict(ev="select", id=self.parents[key], item=key)
         if kind in ("input", "editor", "textarea"):
@@ -220,6 +297,12 @@ class View:
             text += " " + label(p.get("value"))
         if text:
             yield key, text, event
+        if not p.get("disabled"):
+            for span in p.get("spans") or []:
+                if isinstance(span, dict) and str(span.get("href", "")).startswith(
+                    "elide://"
+                ):
+                    yield key, "↳ " + label(span), {"href": span["href"]}
         for field in ("items", "rows", "parts", "series", "frames", "lines"):
             values = p.get(field)
             if not isinstance(values, list):
@@ -239,11 +322,14 @@ class View:
                     row = "  ".join(
                         label(entry.get(k))
                         for k in (
+                            "k",
+                            "v",
                             "label",
                             "title",
                             "name",
                             "text",
                             "value",
+                            "sub",
                             "detail",
                             "subtitle",
                         )
@@ -270,9 +356,19 @@ class View:
         for child in sorted(children, key=lambda k: k.endswith(".navpane")):
             yield from self.rows(child, depth + 1)
 
+    def scrollback(self):
+        lines = [clean(text).replace("\n", "\r\n") for _, text, _ in self.rows(self.sf)]
+        return ("\r\n".join(lines) + "\r\n").encode()
+
     def render(self, height, width):
+        self.width = width
         size = max(1, height - 2)
         cols = max(1, width - 3)
+        selected = (
+            self.lines[self.cursor][1]
+            if self.cursor is not None and self.cursor < len(self.lines)
+            else None
+        )
         self.lines = []
         for key, text, event in self.rows(self.sf):
             if key == getattr(self, "target", None):
@@ -281,6 +377,11 @@ class View:
             for line in clean(text).splitlines():
                 for part in textwrap.wrap(line, cols, replace_whitespace=False) or [""]:
                     self.lines.append((clipped(part, cols), event))
+                    event = None
+        self.cursor = next(
+            (i for i, (_, ev) in enumerate(self.lines) if selected and ev == selected),
+            None,
+        )
         self.offset = max(0, min(self.offset, len(self.lines) - size))
         header = f" Elide   /   {clean(self.title)}   ·   {self.offset + 1}/{len(self.lines)}"
         result = ["\033[H\033[2J\033[1;36m" + clipped(header, width - 1) + "\033[0m"]
@@ -291,7 +392,10 @@ class View:
             result.append(
                 ("\033[7m" if i == self.cursor else "") + prefix + line + "\033[0m"
             )
-        footer = " PgUp/Dn scroll   ^N/P choose   Enter activate   ^] quit   Other keys → Elide"
+        footer = (
+            self.notice
+            or " ^N/P choose   Enter activate   ^O source   PgUp/Dn scroll   ^] quit"
+        )
         return (
             "\r\n".join(result)
             + f"\033[{height};1H\033[2m"
@@ -299,7 +403,34 @@ class View:
             + "\033[0m"
         ).encode()
 
-    def input(self, data, height):
+    def input(self, data, height, follow=None):
+        self.notice = ""
+
+        def open_link(url):
+            if follow:
+                try:
+                    follow(url)
+                except (
+                    SystemExit,
+                    ValueError,
+                    OSError,
+                    subprocess.TimeoutExpired,
+                ) as exc:
+                    self.notice = clean(str(exc)).replace("\n", " ")
+            return b""
+
+        if data == b"\x0f":
+            links = [
+                ev["href"]
+                for _, ev in self.lines
+                if ev and ev.get("href", "").startswith("elide://source?")
+            ]
+            if links:
+                return open_link(
+                    next((link for link in links if "&col=" in link), links[0])
+                )
+            self.notice = "No source link in this view"
+            return b""
         if data in (b"\033[5~", b"\033[6~"):
             self.offset += (height - 2) * (1 if data == b"\033[6~" else -1)
             self.cursor = None
@@ -318,6 +449,8 @@ class View:
         ):
             event = self.lines[self.cursor][1]
             self.cursor = None
+            if event and "href" in event:
+                return open_link(event["href"])
             if event:
                 return packet(b"e", sf=self.sf, **event)
         else:
@@ -331,7 +464,7 @@ def write(fd, data):
         data = data[os.write(fd, data) :]
 
 
-def run(command):
+def run(command, follow=None):
     if (
         not all(os.isatty(n) for n in (0, 1, 2))
         or os.getenv("TERM") == "dumb"
@@ -341,7 +474,7 @@ def run(command):
     old = termios.tcgetattr(0)
     pid, fd = pty.fork()
     if not pid:
-        os.environ["ELIDE_TERN_SURFACE"] = "screen"
+        os.environ["ELIDE_TERN_SURFACE"] = os.getenv("ELIDE_REX_SURFACE", "screen")
         try:
             os.execvp(command[0], command)
         except OSError as exc:
@@ -377,14 +510,21 @@ def run(command):
                     break
                 buf.extend(data)
                 for verb, body in packets(buf):
+                    if verb == b"status":
+                        write(1, body)
+                        continue
                     if verb is None:
                         if not probing:
                             write(1, body)
-                        else:
-                            for status in re.findall(
-                                rb"\x1b\]7501;[^\x1b\x07]+(?:\x1b\\|\x07)", body
-                            ):
-                                write(1, status)
+                        continue
+                    if verb == b"x" and active:
+                        close = json.loads(body)
+                        if close.get("id") == view.sf:
+                            write(1, b"\033[0m\033[?25h\033[?1049l")
+                            if view.flow and close.get("keep"):
+                                write(1, view.scrollback())
+                            view = View()
+                            active = False
                         continue
                     probing = True
                     reply = view.receive(verb, body, width)
@@ -399,7 +539,7 @@ def run(command):
                 if not data or data == b"\x1d":
                     os.killpg(pid, signal.SIGHUP)
                     break
-                write(fd, view.input(data, height) if active else data)
+                write(fd, view.input(data, height, follow) if active else data)
                 dirty = True
             if active and dirty:
                 write(1, view.render(height, width))

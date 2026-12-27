@@ -15,6 +15,16 @@ In an Elide project try `elide-rex test`, `elide-rex build`, `elide-rex serve .`
 
 The wrapper asks the runtime for a screen view over its private PTY. It reads the structured frames Elide already emits for Tern, reports its own identity as Rex and draws a text layout. It forwards program status (OSC 7501). The Tern app is unnecessary. Running `elide` directly continues to use Elide's normal terminal behavior.
 
+## From a failed test to source
+
+Run `make broker` once for coverage and shared debugging. With Lua 5.4 and `rex` on PATH, run `elide-rex test --coverage` in a project. Select a failing test with the arrow keys. Press **Ctrl+O** to open the first source location with a column, or use **Ctrl+N** and **Enter** to choose an individual link. Rex opens a split beside the results. The adapter checks the project root and resolves symlinks before opening a file.
+
+- **Inspect source** marks covered lines with `+`, missed lines with `-`, partial branches with `~` and build findings with `!`. Use `[` and `]` for missed or partial lines, `n` and `N` for findings, and the left and right arrows to pan. Press `e` to edit using your configured editor, `r` to reload and `q` to return.
+- **Browse coverage** opens the most recently modified coverage report in `.dev/reports/tests/tern`. Choose a file and press Enter to jump to its first missed line. Counts come from the report. The inspector hides coverage marks when the runtime supplied no source identity or the digest no longer matches. Build findings come from the latest build report and can be older than the file.
+- **Watch paused source** follows the shared debugger without requesting control. It shows the selected frame, breakpoint markers and available locals. Press `p` to return to the paused line. Resume clears the values. The viewer never requests evaluation.
+
+For static scrollback on exit use `elide-rex test --surface=inline`, or set `ELIDE_REX_SURFACE=inline` for commands supporting flow views. The live view uses the alternate screen. After the command finishes the terminal retains a plain snapshot and the wrapper returns the original exit status.
+
 ## Register Rex actions
 
 Put this checkout on the login shell PATH so new windows can run `elide-rex`. Copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
@@ -52,6 +62,9 @@ Tests also use Lua 5.4, jq, Elide and Rex. The smoke test starts a temporary Rex
 | `elide-rex summary` | Return a JSON project snapshot with test totals and debugger state. |
 | `elide-rex broker` | Submit a [broker request](docs/protocol.md) on stdin. |
 | `elide-rex notebook [language]` | Start the embedded notebook using an extracted SDK at `ELIDE_REX_SDK`. |
+| `elide-rex coverage [--json]` | Browse measured files or pipe exact totals and file counts into another tool. |
+| `elide-rex inspect FILE [LINE [COLUMN]]` | View annotated source. Redirect stdout for numbered text. |
+| `elide-rex paused` | Follow the project debugger in another terminal. |
 | `elide-rex source FILE` | Open a project file in VISUAL, EDITOR or vi. |
 | `elide-rex diagnostics < build.log` | Group compiler diagnostics by file and print source links. Requires Lua. |
 | `elide-rex link 'elide://help?topic=test'` | Route an explicit link through the shared parser. Review the target before running build or debug links. |
@@ -64,6 +77,6 @@ Set `ELIDE_RUNTIME` to choose an executable. Broker data defaults to `~/.local/s
 
 The [Tern source revision](https://github.com/elide-dev/tern/tree/1e3dcca9367e16b7d83645aa75d4883b751aeae2) supplies the MIT-licensed broker, worker, mobile tools, model helpers and tests. See [notices](third_party/README.md). Runtime-specific commands depend on the installed Elide version. Elide 1.6.3 lacks Compose.
 
-The adapter handles one active screen, basic text, lists, stats, tables, buttons and incremental updates. Rich charts, image blobs, native editing, embedded web content, inline scrollback and host-specific navigation remain incomplete. Some controls can appear without a working host action. Source, hover, device and buffer models have unit tests. Rex editor overlays, automatic device routing, widget parity and agent UI integration still need host adapters. Device hardware, SDK evaluation and graphical mirroring require separate validation.
+The adapter draws one active screen at a time. Server latency uses a peak-preserving text chart in wide panes. Rich charts, image blobs, embedded web content and some host actions remain incomplete. Inline snapshots are static. Editing uses an external editor. Automatic device routing, widget parity and agent UI integration still need host adapters. Device hardware, SDK evaluation and graphical mirroring require separate validation.
 
 See the [feature map](docs/features.md) for remaining work.

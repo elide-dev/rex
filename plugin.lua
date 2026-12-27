@@ -19,9 +19,12 @@ end
 local actions = {
   { "build", "Build" },
   { "test", "Test" },
+  { "coverage", "Browse coverage" },
+  { "inspect", "Inspect source" },
   { "tests", "Project tests" },
   { "run", "Run" },
   { "debug", "Debug" },
+  { "paused", "Watch paused source" },
   { "repl", "REPL" },
   { "notebook", "Notebook" },
   { "serve", "Serve directory", "." },
@@ -45,7 +48,7 @@ local function launch(item)
     return
   end
   local command = { "elide-rex", item[1], item[3] }
-  if item[1] == "link" or item[1] == "compose" or item[1] == "source" then
+  if item[1] == "inspect" or item[1] == "link" or item[1] == "compose" or item[1] == "source" then
     command[3] = rex.ui.input({ title = item[1] == "link" and "Elide link" or "File relative to the project root" })
     if not command[3] or command[3] == "" then
       return
