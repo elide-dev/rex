@@ -61,7 +61,7 @@ For static scrollback on exit use `elide-rex test --surface=inline`, or set `ELI
 
 ## Run from source
 
-For development, use Python 3.11 or newer, Lua 5.4 or newer and Rex. For Compose gallery support, install Pillow and websockets from `scripts/requirements.txt` in your virtual environment. Put this checkout on the login shell PATH so new windows can run `elide-rex`. If you are using the packaged installer, skip this manual configuration. Otherwise copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
+For development, use Python 3.11 or newer, Lua 5.4 or newer and Rex. For Compose gallery support, install PyPNG and websockets from `scripts/requirements.txt` in your virtual environment. Put this checkout on the login shell PATH so new windows can run `elide-rex`. If you are using the packaged installer, skip this manual configuration. Otherwise copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/rex"

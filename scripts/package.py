@@ -105,12 +105,15 @@ def package_release(work, args):
     shutil.copy2(
         pyinstaller.locate_file(license_path), package / "licenses/PyInstaller.txt"
     )
-    for dependency in ("websockets", "Pillow"):
-        dist = importlib.metadata.distribution(dependency)
-        license_path = next(p for p in dist.files if p.name == "LICENSE")
-        shutil.copy2(
-            dist.locate_file(license_path), package / "licenses" / (dependency + ".txt")
-        )
+    sockets = importlib.metadata.distribution("websockets")
+    license_path = next(p for p in sockets.files if p.name == "LICENSE")
+    shutil.copy2(sockets.locate_file(license_path), package / "licenses/websockets.txt")
+    # The pinned PyPNG wheel embeds its MIT notice in the module header.
+    module = importlib.metadata.distribution("pypng").locate_file("png.py")
+    notice = module.read_text().split('"""', 1)[0]
+    if "LICENCE (MIT)" not in notice:
+        raise ValueError("PyPNG license header missing")
+    (package / "licenses/PyPNG.txt").write_text(notice)
     manifest = dict(
         version=version,
         commit=revision,

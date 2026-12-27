@@ -46,15 +46,15 @@ class Compose(unittest.TestCase):
         self.assertEqual(ui.frames, {})
 
     @unittest.skipUnless(
-        importlib.util.find_spec("websockets") and importlib.util.find_spec("PIL"),
+        importlib.util.find_spec("websockets") and importlib.util.find_spec("png"),
         "Install release requirements",
     )
     def test_session(self):
-        from PIL import Image
+        import png
         from websockets.sync.server import serve
 
         buf = io.BytesIO()
-        Image.new("RGB", (3, 4), (10, 20, 30)).save(buf, "PNG")
+        png.Writer(3, 4, greyscale=False).write(buf, [[10, 20, 30] * 3] * 4)
         messages = []
 
         def handle(ws):

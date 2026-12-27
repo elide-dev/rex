@@ -1,7 +1,6 @@
 """Local Compose gallery. Keep the private session URL out of terminal history."""
 
 import base64
-import io
 import json
 import os
 import re
@@ -24,26 +23,42 @@ def endpoint(text):
 
 
 def pixels(data, cols, rows, pointer=None):
-    from PIL import Image
+    import png
+    import zlib
 
     raw = base64.b64decode(data, validate=True)
-    with Image.open(io.BytesIO(raw), formats=["PNG"]) as image:
-        if image.width * image.height > 16_777_216:
+    reader = png.Reader(bytes=raw)
+    try:
+        reader.preamble()
+        if (
+            reader.width * reader.height > 16_777_216
+            or max(reader.width, reader.height) > 16384
+        ):
             raise ValueError("Oversized preview")
-        image.thumbnail((min(cols, 320), min(rows * 2, 320)))
-        rgb = image.convert("RGB")
-    for y in range(0, rgb.height, 2):
+        width, height, scanlines, _ = reader.asRGBA8()
+        scale = min(1, min(cols, 320) / width, min(rows * 2, 320) / height)
+        w, h = max(1, int(width * scale)), max(1, int(height * scale))
+        offsets = [4 * (x * width // w) for x in range(w)]
+        rgb = []
+        for i, scan in enumerate(scanlines):
+            if i == len(rgb) * height // h:
+                rgb.append([tuple(scan[j : j + 3]) for j in offsets])
+        if len(rgb) != h:
+            raise ValueError("Incomplete preview")
+    except (png.Error, zlib.error) as exc:
+        raise ValueError("Invalid preview PNG") from exc
+    for y in range(0, h, 2):
         line = []
-        for x in range(rgb.width):
+        for x in range(w):
             if (
                 pointer
-                and x == int(pointer[0] * rgb.width)
-                and y // 2 == int(pointer[1] * rgb.height) // 2
+                and x == int(pointer[0] * w)
+                and y // 2 == int(pointer[1] * h) // 2
             ):
                 line.append("\033[97;41m+")
                 continue
-            fg = rgb.getpixel((x, y))
-            bg = rgb.getpixel((x, min(y + 1, rgb.height - 1)))
+            fg = rgb[y][x]
+            bg = rgb[min(y + 1, h - 1)][x]
             line.append("\033[38;2;%d;%d;%d;48;2;%d;%d;%dm▀" % (*fg, *bg))
         yield "".join(line) + "\033[0m"
 
@@ -135,9 +150,9 @@ def show(command):
     try:
         from websockets.sync.client import connect
         from websockets.exceptions import WebSocketException
-        import PIL.Image  # noqa: F401
+        import png  # noqa: F401
     except ImportError:
-        raise ValueError("Install Pillow and websockets from scripts/requirements.txt")
+        raise ValueError("Install PyPNG and websockets from scripts/requirements.txt")
     result = subprocess.run(command, capture_output=True, timeout=60)
     if result.returncode:
         raise ValueError(
