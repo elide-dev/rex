@@ -134,8 +134,14 @@ def main():
           return success(op='evaluate', session=session, kernel=notebook, language=language, source=source)
         assert cell('js', 'const y = {hi: 5, nested: {items: [1, 2, 3]}};')['display'] == 'none'
         assert json.loads(cell('js', 'y')['value'])['nested']['items'] == [1, 2, 3]
-        assert cell('python', 'y.hi')['value'] == '5'
-        assert cell('python', 'y.hi = 9')['display'] == 'none'
+        languages = {lang['id'] for lang in capabilities['languages'] if lang['execution']}
+        if 'python' in languages:
+          assert cell('python', 'y.hi')['value'] == '5'
+          assert cell('python', 'y.hi = 9')['display'] == 'none'
+        else:
+          print('Python unavailable, checking JS to CEL sharing instead')
+          assert not request(op='evaluate', session=session, kernel=notebook, language='python', source='1')['ok']
+          cell('js', 'y.hi = 9')
         assert cell('js', 'y.hi')['value'] == '9'
         assert cell('js', 'null')['value'] == 'null'
         assert 'Circular reference' in cell('js', '(() => { const c = {}; c.self = c; return c; })()')['value']

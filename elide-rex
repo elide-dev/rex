@@ -45,6 +45,7 @@ def main(args):
 elide-rex setup | uninstall | --version
 elide-rex coverage [--json] | inspect FILE [LINE [COLUMN]]
 elide-rex link URL | diagnostics < compiler.log | source FILE | summary | workspace | tests [subject] | paused | debug [source] | notebook [language]
+elide-rex sdk | tool < request.json
 elide-rex compose FILE | android COMMAND | ios COMMAND | broker [request]
 Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         return 0
@@ -90,14 +91,37 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         os.execvp(
             "rex", ["rex", "window", "new", "Elide · " + root.name, "-c", str(root)]
         )
-    if mode in ("tests", "debug", "notebook", "broker", "compose", "summary", "paused"):
+    if mode in (
+        "tests",
+        "debug",
+        "notebook",
+        "broker",
+        "compose",
+        "summary",
+        "paused",
+        "sdk",
+        "tool",
+    ):
         STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
         broker = str(DIST / "elide-rex-broker")
         if mode == "broker":
             os.execv(broker, [broker, *(rest or ["request"]), str(STATE)])
+        if mode == "sdk":
+            from project import discover
+
+            print(json.dumps(discover(broker, STATE, os.getenv("ELIDE_REX_SDK"))))
+            return 0
         if not runtime:
             raise SystemExit("Set ELIDE_RUNTIME to your Elide binary")
         runtime = os.path.abspath(runtime)
+        if mode == "tool":
+            from project import tool
+
+            data = sys.stdin.buffer.read(65537)
+            if len(data) > 65536:
+                raise ValueError("Tool request exceeds 64 KiB")
+            print(json.dumps(tool(broker, STATE, root, runtime, json.loads(data))))
+            return 0
         if mode == "paused":
             from paused import observe
 

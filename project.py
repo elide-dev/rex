@@ -78,3 +78,48 @@ def link_command(root, tools, url):
     if action == "toolchain":
         return ["toolchain", "list"]
     return ["project", "info"]
+
+
+def discover(broker, state, sdk):
+    if not sdk:
+        raise ValueError(
+            "Set ELIDE_REX_SDK to an extracted SDK containing embedder.json"
+        )
+    from pathlib import Path
+
+    session = request(broker, state, "open", sdk=str(Path(sdk).resolve()))["session"]
+    try:
+        return request(broker, state, "discover", session=session)
+    finally:
+        request(broker, state, "close", session=session)
+
+
+def tool(broker, state, root, runtime, data):
+    """Project-scoped automation. Never accept a caller-supplied binding or executable."""
+    if not (root / "elide.pkl").is_file():
+        raise ValueError("Open an Elide project first")
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object")
+    fields = dict(data)
+    op = fields.pop("op", None)
+    allowed = {
+        "summary": set(),
+        "snapshot": {"after"},
+        "debug_snapshot": set(),
+        "coverage_page": {"run", "file", "offset", "limit"},
+        "test": {"command", "subject", "options"},
+        "cancel": {"run"},
+    }
+    if not isinstance(op, str) or op not in allowed or fields.keys() - allowed[op]:
+        raise ValueError("Invalid operation or arguments")
+    if op == "debug_snapshot":
+        fields["compact"] = True
+    if op == "coverage_page":
+        size = fields.setdefault("limit", 50)
+        if type(size) is not int or not 1 <= size <= 200:
+            raise ValueError("Page limit must be between 1 and 200")
+    binding = request(broker, state, "project_attach", root=str(root), runtime=runtime)
+    try:
+        return request(broker, state, "project_" + op, binding=binding, **fields)
+    finally:
+        request(broker, state, "project_detach", binding=binding)

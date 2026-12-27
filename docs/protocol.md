@@ -143,3 +143,15 @@ Controller detach/lease expiry revokes queued controls and starts 30 seconds for
 takeover, then stops the supervised process group. Stop remains available under
 queue backpressure. Native UI and Carly use this same model through
 `plugins.elide.debug_launch`, `debug_read`, `debug_control`, and `debug_takeover`.
+
+## Project tools for local agents
+
+Run `elide-rex tool` in the project with one JSON object on stdin (64 KiB maximum). It attaches to the current root for one operation, prints the result as JSON and detaches. Check the exit status before decoding. These are trusted local commands. Running tests executes project code and cancelling a run affects other views. Ask for user approval before either action.
+
+```sh
+echo '{"op":"summary"}' | elide-rex tool
+echo '{"op":"snapshot","after":"12"}' | elide-rex tool
+echo '{"op":"debug_snapshot"}' | elide-rex tool
+```
+
+For `test`, provide `subject`, a fresh UUID in `command`, and optional `options` with `coverage` set to true. Retain the exact request for retries. Use the returned `run` for `cancel` or `coverage_page` (optional file index, offset and limit of 1–200). Use a persistent broker binding for debugger control. To discover notebook evaluators and available protocols, set `ELIDE_REX_SDK` and run `elide-rex sdk`. Only languages with `execution` enabled are evaluators.
