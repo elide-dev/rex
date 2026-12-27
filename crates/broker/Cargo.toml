@@ -1,0 +1,23 @@
+[package]
+name = "elide-rex-broker"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "elide-rex-broker"
+path = "src/main.rs"
+
+[[bin]]
+name = "elide-rex-worker"
+path = "src/worker.rs"
+
+[dependencies]
+capnp = "0.28"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+fs2 = "0.4.3"
+libc = "0.2"
+elide-embed-host = { path = "../../../elide/crates/embed-host" }
+elide-project-session = { path = "../../../elide/crates/project-session" }

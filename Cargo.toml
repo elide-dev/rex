@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/broker"]
+default-members = ["crates/broker"]
+resolver = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

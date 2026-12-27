@@ -1,0 +1,117 @@
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shutil
+import subprocess
+import tempfile
+import termios
+import time
+import unittest
+
+from project import source
+from surface import View, packet, packets
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class SurfaceTests(unittest.TestCase):
+    def test_split_packets(self):
+        buf = bytearray()
+        output = []
+        for byte in b"ok" + packet(b"q", q="hello"):
+            buf.append(byte)
+            output.extend(packets(buf))
+        self.assertEqual(output, [(None, b"o"), (None, b"k"), (b"q", b'{"q":"hello"}')])
+        self.assertFalse(buf)
+
+    def test_frame(self):
+        view = View()
+        view.receive(b"o", b'{"id":"s1"}', 80)
+        node = dict(
+            k="col",
+            id="root",
+            c=[
+                dict(k="button", id="r", p=dict(text="Rerun")),
+                dict(k="text", id="a", p=dict(text="a🌱b")),
+            ],
+        )
+        msg = json.dumps(
+            dict(
+                sf="s1",
+                s=1,
+                ops=[
+                    ["add", "root", "s1", None, node],
+                    ["splice", "a", 1, 2, "x"],
+                    ["move", "a", "root", "r"],
+                ],
+            )
+        ).encode()
+        self.assertIsNone(view.receive(b"f", b"c=x;m=1;" + msg[:10], 80))
+        self.assertIn(b'"ack"', view.receive(b"f", b"c=x;" + msg[10:], 80))
+        view.render(12, 60)
+        self.assertEqual(view.lines[0][0], "axb")
+        view.input(b"\x0e", 12)
+        self.assertIn(b'"act":"click"', view.input(b"\r", 12))
+        view.apply(["del", "root"])
+        self.assertFalse(view.nodes)
+
+    def test_source_boundary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder).resolve()
+            (project / "outside").symlink_to(Path(__file__).resolve())
+            with self.assertRaises(SystemExit):
+                source(project, "outside")
+
+    def test_pipe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runtime = Path(folder) / "elide"
+            runtime.write_text("#!/bin/sh\nprintf 'raw output'\nexit 7\n")
+            runtime.chmod(0o700)
+            result = subprocess.run(
+                [ROOT / "elide-rex", "test"],
+                capture_output=True,
+                env={**os.environ, "ELIDE_RUNTIME": str(runtime)},
+            )
+            self.assertEqual((result.stdout, result.returncode), (b"raw output", 7))
+
+    @unittest.skipUnless(shutil.which("elide"), "Elide required")
+    def test_live_surface(self):
+        with tempfile.TemporaryDirectory() as folder:
+            master, slave = pty.openpty()
+            termios.tcsetwinsize(slave, (30, 100))
+            with subprocess.Popen(
+                [ROOT / "elide-rex", "help", "test"],
+                cwd=folder,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                env={**os.environ, "TERM": "xterm-256color"},
+            ) as proc:
+                try:
+                    end = time.monotonic() + 12
+                    out = b""
+                    while time.monotonic() < end and b"--test-name-pattern" not in out:
+                        if select.select([master], [], [], 0.2)[0]:
+                            out += os.read(master, 65536)
+                    self.assertIn(b"--test-name-pattern", out)
+                    self.assertNotIn(b"\x1b_tsp;", out)
+                    termios.tcsetwinsize(slave, (16, 42))
+                    resized = b""
+                    end = time.monotonic() + 3
+                    while b"\x1b[16;1H" not in resized and time.monotonic() < end:
+                        if select.select([master], [], [], 0.2)[0]:
+                            resized += os.read(master, 65536)
+                    self.assertIn(b"\x1b[16;1H", resized)
+                    os.write(master, b"q")
+                    end = time.monotonic() + 4
+                    while proc.poll() is None and time.monotonic() < end:
+                        if select.select([master], [], [], 0.1)[0]:
+                            os.read(master, 65536)
+                    self.assertEqual(proc.poll(), 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                    os.close(slave)
+                    os.close(master)

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Elide entry point for Rex actions and interactive shells."""
+
+import json
+import os
+import shlex
+from project import link_command, legacy_socket, source, summary
+from pathlib import Path
+import shutil
+import sys
+
+from surface import run
+
+DIST = Path(__file__).resolve().parent / "dist"
+STATE = (
+    Path(os.environ.get("ELIDE_REX_STATE", "~/.local/state/elide-rex"))
+    .expanduser()
+    .resolve()
+)
+ELIDE = os.environ.get("ELIDE_RUNTIME", "elide")
+
+
+def project():
+    cwd = Path.cwd()
+    return next((p for p in (cwd, *cwd.parents) if (p / "elide.pkl").is_file()), cwd)
+
+
+def main(args):
+    if not args or args == ["--help"]:
+        print("""elide-rex <Elide command> [options]
+elide-rex link URL | diagnostics < compiler.log | source FILE | summary | workspace | tests [subject] | debug [source] | notebook [language]
+elide-rex compose FILE | android COMMAND | ios COMMAND | broker [request]
+Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
+        return 0
+    mode, *rest = args
+    if mode in ("android", "ios"):
+        binary = DIST / ("elide-rex-" + mode)
+        os.execv(binary, [str(binary), *(rest or ["list"])])
+    root = project()
+    runtime = shutil.which(ELIDE)
+    tools = DIST.parent / "plugin" / "tools.lua"
+    if mode == "diagnostics":
+        os.execvp("lua", ["lua", str(tools), mode, str(root)])
+    location = []
+    if mode == "link":
+        if len(rest) != 1:
+            raise SystemExit("Expected one elide:// link")
+        args = link_command(root, tools, rest[0])
+        mode, *rest = args
+        if mode == "source":
+            rest, location = rest[:1], rest[1:]
+        os.chdir(root)
+    if mode == "source":
+        if len(rest) != 1:
+            raise SystemExit("Expected a file relative to the project root")
+        cmd = shlex.split(os.getenv("VISUAL") or os.getenv("EDITOR") or "vi")
+        filename = source(root, rest[0])
+        if location and location[0]:
+            if Path(cmd[0]).name in ("vi", "vim", "nvim", "nano", "emacs"):
+                cmd.append("+" + location[0])
+            elif Path(cmd[0]).name in ("code", "cursor"):
+                cmd.append("--goto")
+                filename += ":" + location[0] + ":" + (location[1] or "1")
+        os.execvp(cmd[0], [*cmd, filename])
+    if mode == "workspace":
+        os.execvp(
+            "rex", ["rex", "window", "new", "Elide · " + root.name, "-c", str(root)]
+        )
+    if mode in ("tests", "debug", "notebook", "broker", "compose", "summary"):
+        STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+        broker = str(DIST / "elide-rex-broker")
+        if mode == "broker":
+            os.execv(broker, [broker, *(rest or ["request"]), str(STATE)])
+        if not runtime:
+            raise SystemExit("Set ELIDE_RUNTIME to your Elide binary")
+        runtime = os.path.abspath(runtime)
+        if mode == "summary":
+            print(json.dumps(summary(broker, STATE, root, runtime)))
+            return 0
+        os.chdir(root)
+        if mode == "compose":
+            if len(rest) != 1:
+                raise SystemExit("Expected a Kotlin file relative to the project root")
+            os.execv(
+                runtime,
+                [
+                    runtime,
+                    "tern",
+                    "compose",
+                    "open",
+                    "--root",
+                    str(root),
+                    "--file",
+                    source(root, rest[0]),
+                    "--cache",
+                    str(STATE / "compose"),
+                ],
+            )
+        legacy_socket(broker, STATE)
+        if mode == "notebook":
+            sdk = os.getenv("ELIDE_REX_SDK")
+            if not sdk:
+                raise SystemExit(
+                    "Set ELIDE_REX_SDK to an extracted embedded SDK directory"
+                )
+            args = ["tern", "repl", broker, str(Path(sdk).resolve()), str(STATE), *rest]
+        else:
+            args = [
+                "tern",
+                "project" if mode == "tests" else mode,
+                broker,
+                str(STATE),
+                runtime,
+                str(root),
+                *rest,
+            ]
+    return run([runtime or ELIDE, *args])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except OSError as error:
+        sys.exit(str(error))
