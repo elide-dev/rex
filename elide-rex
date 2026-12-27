@@ -45,8 +45,8 @@ def main(args):
 elide-rex setup | uninstall | --version
 elide-rex coverage [--json] | inspect FILE [LINE [COLUMN]]
 elide-rex link URL | diagnostics < compiler.log | source FILE | summary | workspace | tests [subject] | paused | debug [source] | notebook [language]
-elide-rex sdk | tool < request.json
-elide-rex compose FILE | android COMMAND | ios COMMAND | broker [request]
+elide-rex browse NAME | panel NAME [PAGE [FILTER [FILE]]] | edit FILE | sdk | tool < request.json
+elide-rex trace FILE | preview FILE | compose FILE | android COMMAND | ios COMMAND | broker [request]
 Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         return 0
     mode, *rest = args
@@ -56,6 +56,77 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
     root = project()
     runtime = shutil.which(ELIDE)
     tools = DIST.parent / "plugin" / "tools.lua"
+    if mode == "edit":
+        from editor import edit
+
+        return edit(root, rest)
+    if mode == "trace" and len(rest) == 1:
+        import curses
+        from inspector import launch
+        from workspace import panel
+        from workspace import trace_view
+
+        try:
+            rows = list(panel(root, "trace", rest[0]))
+        except (
+            KeyError,
+            TypeError,
+            AttributeError,
+            OverflowError,
+            RecursionError,
+        ) as exc:
+            raise ValueError("Invalid trace") from exc
+        if not rows:
+            raise ValueError("No timed spans in this trace")
+        if sys.stdout.isatty() and sys.stdin.isatty():
+            curses.wrapper(launch, trace_view, rows)
+        else:
+            for row in rows:
+                print(row["detail"], row["title"])
+        return 0
+    if mode in ("panel", "browse"):
+        from workspace import page
+
+        def snapshot(op):
+            from project import tool
+
+            if not runtime:
+                raise ValueError("Set ELIDE_RUNTIME to your Elide binary")
+            STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+            return tool(
+                str(DIST / "elide-rex-broker"),
+                STATE,
+                root,
+                os.path.abspath(runtime),
+                {"op": op},
+            )
+
+        if mode == "browse":
+            import curses
+            from workspace import browse
+
+            if len(rest) != 1 or not sys.stdin.isatty() or not sys.stdout.isatty():
+                raise ValueError("Use browse NAME in a terminal or panel NAME for JSON")
+
+            def fetch(index, query):
+                return page(root, [rest[0], str(index), query], snapshot)
+
+            action = curses.wrapper(browse, fetch)
+            return main(list(action)) if action else 0
+        print(json.dumps(page(root, rest, snapshot)))
+        return 0
+    if mode == "measured" and len(rest) == 2:
+        from inspector import coverage, inspect, launch
+        import curses
+
+        report = coverage(root, run=rest[1])
+        row = next((f for f in report["files"] if f["path"] == rest[0]), None)
+        if not row:
+            raise ValueError("File no longer measured")
+        curses.wrapper(
+            launch, inspect, root, rest[0], row["first_miss"] or 1, 1, rest[1]
+        )
+        return 0
     if mode == "diagnostics":
         os.execvp(LUA, [LUA, str(tools), mode, str(root)])
     if mode in ("coverage", "inspect"):
@@ -97,6 +168,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         "notebook",
         "broker",
         "compose",
+        "preview",
         "summary",
         "paused",
         "sdk",
@@ -131,24 +203,33 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
             print(json.dumps(summary(broker, STATE, root, runtime)))
             return 0
         os.chdir(root)
-        if mode == "compose":
+        if mode in ("compose", "preview"):
             if len(rest) != 1:
                 raise SystemExit("Expected a Kotlin file relative to the project root")
-            os.execv(
+            command = [
                 runtime,
-                [
-                    runtime,
-                    "tern",
-                    "compose",
-                    "open",
-                    "--root",
-                    str(root),
-                    "--file",
-                    source(root, rest[0]),
-                    "--cache",
-                    str(STATE / "compose"),
-                ],
-            )
+                "tern",
+                "compose",
+                "open",
+                "--root",
+                str(root),
+                "--file",
+                source(root, rest[0]),
+                "--cache",
+                str(STATE / "compose"),
+            ]
+            for key, flag in [
+                ("ELIDE_REX_KOMODO", "--komodo"),
+                ("ELIDE_REX_JAVA", "--java"),
+            ]:
+                if os.environ.get(key):
+                    command.extend([flag, os.environ[key]])
+            if mode == "preview":
+                from gallery import show
+
+                show(command)
+                return 0
+            os.execv(runtime, command)
         legacy_socket(broker, STATE)
         if mode == "notebook":
             sdk = os.getenv("ELIDE_REX_SDK")
@@ -207,5 +288,5 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         sys.exit(str(error))

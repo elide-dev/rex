@@ -105,6 +105,12 @@ def package_release(work, args):
     shutil.copy2(
         pyinstaller.locate_file(license_path), package / "licenses/PyInstaller.txt"
     )
+    for dependency in ("websockets", "Pillow"):
+        dist = importlib.metadata.distribution(dependency)
+        license_path = next(p for p in dist.files if p.name == "LICENSE")
+        shutil.copy2(
+            dist.locate_file(license_path), package / "licenses" / (dependency + ".txt")
+        )
     manifest = dict(
         version=version,
         commit=revision,

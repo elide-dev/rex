@@ -36,11 +36,32 @@ With the packaged adapter, run `elide-rex test --coverage` in a project. Select 
 - **Browse coverage** opens the most recently modified coverage report in `.dev/reports/tests/tern`. Choose a file and press Enter to jump to its first missed line. Counts come from the report. The inspector hides coverage marks when the runtime supplied no source identity or the digest no longer matches. Build findings come from the latest build report and can be older than the file.
 - **Watch paused source** follows the shared debugger without requesting control. It shows the selected frame, breakpoint markers and available locals. Press `p` to return to the paused line. Resume clears the values. The viewer never requests evaluation.
 
+## Workspace panels
+
+On Rex 1.1.0-preview.4, open **Elide · Live workspace**. Press a letter to change panels. Use j/k to move, Enter to open a split, / to filter, [ and ] for pages, r to refresh and h to go home. The workspace, live tests and debugger refresh every five seconds. A selection in the preview block opens alongside it. On stable Rex use the palette or the commands below. The stable picker hands its pane to the selected command.
+
+| Key | Command on either version | What to look for |
+| --- | --- | --- |
+| f | `elide-rex browse files` | Inspect with Enter, edit with e or preview a Kotlin file with p. |
+| t | `elide-rex browse tests` | Generate a JSON report with the first action. Browse suites and timings, then press u to rerun a file. |
+| l | `elide-rex browse live` | Review broker test runs and their output. The first item opens the project controls. |
+| c | `elide-rex browse coverage` | Open a file at its first miss from the selected report. |
+| b | `elide-rex browse build` | Build with a JSON report, inspect compiler findings and compare task timing. |
+| d | `elide-rex browse debug` | See stopped frames and cached values or open debugger controls. |
+| a / i | `elide-rex browse android` or `elide-rex browse ios` | Enter opens a display where available. Press u on a running target to deploy by serial or simulator UDID. Physical iOS devices are informational. |
+| x | `elide-rex trace FILE` | Browse project-local Chrome trace JSON or OTLP JSON spans on a common time axis. |
+
+The file picker lists up to 3,000 source paths and skips hidden, generated and dependency directories. Reports and traces must be UTF-8 JSON within the project, up to 16 MiB. Use `elide-rex panel files` for a JSON page or see [project tools](docs/protocol.md#project-tools-for-local-agents) for scoped automation. A test rerun executes project code.
+
+**Editing.** `elide-rex edit FILE [LINE [COLUMN]]` starts Vim or Neovim with user configuration and modelines disabled. It adds Pkl highlighting and signs for measured coverage and build diagnostics. Signs clear after a change. Use / to search, u to undo, :w to save and :q to close. The original `source` command uses your preferred editor.
+
+**Compose.** Set `ELIDE_REX_KOMODO` to an absolute Komodo editor launcher path with its bundled Compose compiler plugin. Use JDK 17+ and optionally set `ELIDE_REX_JAVA` to its Java executable. Open a saved Kotlin file with `elide-rex preview FILE.kt`. The terminal gallery renders the local service's PNG frames in true color. Use j/k to select a card, r to refresh, WASD to aim on live cards, Space to tap and q to stop. The separate `compose` command prints a private session URL for an external browser.
+
 For static scrollback on exit use `elide-rex test --surface=inline`, or set `ELIDE_REX_SURFACE=inline` for commands supporting flow views. The live view uses the alternate screen. After the command finishes the terminal retains a plain snapshot and the wrapper returns the original exit status.
 
 ## Run from source
 
-For development, use Python 3.11 or newer, Lua 5.4 or newer and Rex. Put this checkout on the login shell PATH so new windows can run `elide-rex`. If you are using the packaged installer, skip this manual configuration. Otherwise copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
+For development, use Python 3.11 or newer, Lua 5.4 or newer and Rex. For Compose gallery support, install Pillow and websockets from `scripts/requirements.txt` in your virtual environment. Put this checkout on the login shell PATH so new windows can run `elide-rex`. If you are using the packaged installer, skip this manual configuration. Otherwise copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/rex"
@@ -54,7 +75,7 @@ Add `require("elide_actions")` once to that directory's `init.lua`. Check with `
 | Server | Entry point | Behavior |
 | --- | --- | --- |
 | 1.0.1 | Elide · Open workspace | A shell beside project information. The other actions open individual command panes. |
-| 1.1.0-preview.4 | Elide · Live workspace | A Lua block with a five-second broker summary, keyboard selection and action splits. Use j/k, Enter and r. Requires the broker. |
+| 1.1.0-preview.4 | Elide · Live workspace | A Lua block with project panels, a broker summary and action splits. Session features require the broker. |
 
 ## Build the helpers from source
 
@@ -74,7 +95,7 @@ Tests also use Lua 5.4, jq, Elide and Rex. The smoke test starts a temporary Rex
 | `elide-rex debug [file]` | Open the shared debugger. |
 | `elide-rex summary` | Return a JSON project snapshot with test totals and debugger state. |
 | `elide-rex broker` | Submit a [broker request](docs/protocol.md) on stdin. |
-| `elide-rex notebook [language]` | Start the embedded notebook using an extracted SDK at `ELIDE_REX_SDK`. |
+| `elide-rex notebook [language]` | Start the embedded notebook using an extracted SDK at `ELIDE_REX_SDK`. Run `elide-rex sdk` to check evaluator availability. |
 | `elide-rex coverage [--json]` | Browse measured files or pipe exact totals and file counts into another tool. |
 | `elide-rex inspect FILE [LINE [COLUMN]]` | View annotated source. Redirect stdout for numbered text. |
 | `elide-rex paused` | Follow the project debugger in another terminal. |
@@ -90,6 +111,6 @@ Set `ELIDE_RUNTIME` to choose an executable. Broker data defaults to `~/.local/s
 
 The [Tern source revision](https://github.com/elide-dev/tern/tree/1e3dcca9367e16b7d83645aa75d4883b751aeae2) supplies the MIT-licensed broker, worker, mobile tools, model helpers and tests. See [notices](third_party/README.md). Runtime-specific commands depend on the installed Elide version. Elide 1.6.3 lacks Compose.
 
-The adapter draws one active screen at a time. Server latency uses a peak-preserving text chart in wide panes. Rich charts, image blobs, embedded web content and some host actions remain incomplete. Inline snapshots are static. Editing uses an external editor. Automatic device routing, widget parity and agent UI integration still need host adapters. Device hardware, SDK evaluation and graphical mirroring require separate validation.
+The adapter draws one active screen at a time. Server latency uses a peak-preserving text chart in wide panes. Selectable runtime charts, general image blobs, embedded web content and some host actions remain incomplete. Inline snapshots are static. Deployment requires explicit target selection. Persistent device ownership, full widget parity and native agent UI remain open. Hardware mirroring and a full Compose project need separate validation. SDK language availability varies by build.
 
 See the [feature map](docs/features.md) for remaining work and [distribution guide](docs/distribution.md) for release details.

@@ -6,6 +6,9 @@ temp=$(mktemp -d)
 trap 'rm -r "$temp"' EXIT
 tar -xzf "$archive" -C "$temp"
 app="$temp/elide-rex"
+if [[ -x .dev/release/venv/bin/python ]]; then
+  TEST_LAUNCHER="$app/elide-rex" .dev/release/venv/bin/python -m unittest discover -s tests -p test_gallery.py
+fi
 export HOME="$temp/clean home"
 unset REX_SERVER REX_CONFIG XDG_DATA_HOME XDG_CONFIG_HOME REX_BLOCK REX_CLIENT
 mkdir -p "$HOME/.config/rex" "$temp/bin"
@@ -17,7 +20,7 @@ cp "$config" "$temp/original"
 cli="$HOME/.local/bin/elide-rex"
 "$app/elide-rex" setup --no-reload
 "$cli" --version
-rex config check "$config" | grep -E '^actions: 2[45]$'
+rex config check "$config" | grep -E '^actions: 3[12]$'
 "$cli" diagnostics < tests/fixtures/diagnostics/javac.txt | grep 'Bad.java'
 "$cli" android --help >/dev/null
 "$cli" ios --help >/dev/null

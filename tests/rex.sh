@@ -64,3 +64,21 @@ if [[ -z "$pane" ]]; then
 fi
 isolated_rex capture -b "$pane" --trim | grep -E '3:[0-9]+ +calc.test.mjs'
 isolated_rex capture -b "$pane" --trim | grep 'throw Error'
+
+# Stable CLI fallback must filter and open the exact file in the inspector.
+picker=$(isolated_rex new Files -c "$project" --shell=none -- "$PWD/elide-rex" browse files)
+files=$(isolated_rex block ls -s "$picker" --json | jq -r '.blocks[0].block_id')
+await_picker() {
+  for _ in {1..50}; do
+    if isolated_rex capture -b "$files" --trim | grep -F "$1"; then return; fi
+    sleep .1
+  done
+  isolated_rex capture -b "$files" --trim
+  exit 1
+}
+await_picker 'calc.test.mjs'
+isolated_rex send -b "$files" /calc
+isolated_rex send-key -b "$files" Enter
+await_picker '1 match   page'
+isolated_rex send-key -b "$files" Enter
+await_picker '1:1  calc.test.mjs'

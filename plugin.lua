@@ -41,6 +41,13 @@ local actions = {
   { "source", "Open source" },
   { "compose", "Compose preview" },
   { "workspace", "Open workspace" },
+  { "files", "Project files", "files" },
+  { "results", "Test results", "tests" },
+  { "timeline", "Build timeline", "build" },
+  { "devices_android", "Choose Android target", "android" },
+  { "devices_ios", "Choose iOS target", "ios" },
+  { "trace", "Trace waterfall" },
+  { "preview", "Compose gallery" },
 }
 
 local function launch(item)
@@ -49,7 +56,17 @@ local function launch(item)
     return
   end
   local command = { launcher, item[1], item[3] }
-  if item[1] == "inspect" or item[1] == "link" or item[1] == "compose" or item[1] == "source" then
+  if item[1] == "files" or item[1] == "results" or item[1] == "timeline" or item[1]:match("^devices_") then
+    command[2] = "browse"
+  end
+  if
+    item[1] == "trace"
+    or item[1] == "preview"
+    or item[1] == "inspect"
+    or item[1] == "link"
+    or item[1] == "compose"
+    or item[1] == "source"
+  then
     command[3] = rex.ui.input({ title = item[1] == "link" and "Elide link" or "File relative to the project root" })
     if not command[3] or command[3] == "" then
       return
