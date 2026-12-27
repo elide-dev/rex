@@ -157,6 +157,7 @@ class View:
         self.cursor = None
         self.notice = ""
         self.chunks = bytearray()
+        self.follow_editor = True
 
     def attach(self, key, parent, before):
         if parent == key:
@@ -279,6 +280,25 @@ class View:
             return
         event = None
         text = label(p.get("spans")) or label(p.get("text")) or label(p.get("label"))
+        if kind == "select":
+            options = p.get("options") or []
+            current = next(
+                (label(opt) for opt in options if opt.get("value") == p.get("value")),
+                label(p.get("value")),
+            )
+            yield key, f"{text}  ·  {current}", None
+            if p.get("open"):
+                for opt in options:
+                    active = opt.get("value") == p.get("active")
+                    hint = label(opt.get("detail"))
+                    yield (
+                        key,
+                        ("  › " if active else "    ")
+                        + label(opt)
+                        + ("   " + hint if hint else ""),
+                        None,
+                    )
+            return
         if kind == "button":
             text = "[" + (text or label(p.get("title") or p.get("icon"))) + "]"
             if not p.get("disabled"):
@@ -290,7 +310,7 @@ class View:
         if kind == "item":
             event = dict(ev="select", id=self.parents[key], item=key)
         if kind in ("input", "editor", "textarea"):
-            text = "> " + (text or label(p.get("placeholder")))
+            text = (p.get("prompt") or "> ") + (text or label(p.get("placeholder")))
         if kind in ("code", "markdown", "log", "ansi", "pre"):
             text = text or label(p.get("source") or p.get("value") or p.get("content"))
         if kind == "progress":
@@ -382,6 +402,15 @@ class View:
             (i for i, (_, ev) in enumerate(self.lines) if selected and ev == selected),
             None,
         )
+        if (
+            self.follow_editor
+            and self.cursor is None
+            and any(
+                kind == "editor" and props.get("sendable") and not props.get("hidden")
+                for kind, props in self.nodes.values()
+            )
+        ):
+            self.offset = len(self.lines) - size
         self.offset = max(0, min(self.offset, len(self.lines) - size))
         header = f" Elide   /   {clean(self.title)}   ·   {self.offset + 1}/{len(self.lines)}"
         result = ["\033[H\033[2J\033[1;36m" + clipped(header, width - 1) + "\033[0m"]
@@ -432,6 +461,7 @@ class View:
             self.notice = "No source link in this view"
             return b""
         if data in (b"\033[5~", b"\033[6~"):
+            self.follow_editor = False
             self.offset += (height - 2) * (1 if data == b"\033[6~" else -1)
             self.cursor = None
         elif data in (b"\x0e", b"\x10"):
@@ -455,6 +485,7 @@ class View:
                 return packet(b"e", sf=self.sf, **event)
         else:
             self.cursor = None
+            self.follow_editor = True
             return data
         return b""
 

@@ -1,3 +1,4 @@
+import gzip
 import json
 from pathlib import Path
 import shutil
@@ -98,6 +99,32 @@ class Workspace(unittest.TestCase):
         (self.root / "bad").write_text('[{"ph":"X"}]')
         with self.assertRaises(ValueError):
             ui.page(self.root, ["trace", "0", "", "bad"])
+
+    def test_otlp_concurrency(self):
+        def span(name, parent, start, end):
+            return dict(
+                traceId="x",
+                spanId=name,
+                parentSpanId=parent,
+                name=name,
+                startTimeUnixNano=start,
+                endTimeUnixNano=end,
+            )
+
+        spans = [
+            span("inner", "outer", 2, 5),
+            span("parallel", "", 1, 8),
+            span("outer", "", 0, 10),
+        ]
+        data = dict(resourceSpans=[dict(scopeSpans=[dict(spans=spans)])])
+        path = self.root / "capture.json.gz"
+        path.write_bytes(gzip.compress(json.dumps(data).encode()))
+        rows = list(ui.panel(self.root, "trace", path.name))
+        self.assertTrue(rows[1]["title"].startswith("parallel"))
+        self.assertTrue(rows[2]["title"].startswith("  inner"))
+        path.write_bytes(gzip.compress(bytes((16 << 20) + 1)))
+        with self.assertRaises(ValueError):
+            ui.load_trace(self.root, path)
 
     def test_devices(self):
         sim = dict(udid="boot", state="Booted", name="Phone")

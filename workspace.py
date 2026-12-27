@@ -1,6 +1,8 @@
 """Bounded view models for the preview Lua block and local project tools."""
 
+import gzip
 import json
+import zlib
 import math
 import os
 from pathlib import Path
@@ -113,7 +115,7 @@ def coverage_rows(root):
         yield row(f"{ratio(file['covered'], file['total'])}  {file['path']}", **actions)
 
 
-def timeline(spans):
+def timeline(spans, explicit=False):
     """Position spans on one time axis and infer nesting separately per thread."""
     spans = sorted(
         (float(a), -float(b), str(lane), str(title), str(detail))
@@ -130,32 +132,83 @@ def timeline(spans):
         stack = stacks.setdefault(lane, [])
         while stack and (stack[-1] <= a or stack[-1] < b):
             stack.pop()
+        depth = 0 if explicit else min(8, len(stack))
         left = min(23, int((a - start) * scale))
         width = max(1, min(24 - left, round((b - a) * scale)))
         bar = (" " * left + "█" * width).ljust(24)
         yield row(
-            f"{'  ' * min(8, len(stack))}{title}  {b - a:.2f} ms",
+            f"{'  ' * depth}{title}  {b - a:.2f} ms",
             detail=f"{bar}  +{a - start:.2f} ms · {lane} · {detail}",
         )
-        stack.append(b)
+        if not explicit:
+            stack.append(b)
+
+
+def load_trace(root, path):
+    if path.suffix != ".gz":
+        return read(root, path)
+    path = path.resolve(strict=True)
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError("Expected a regular trace inside the project")
+    limit = 16 << 20
+    if path.stat().st_size > limit:
+        raise ValueError("Trace archive exceeds 16 MiB")
+    try:
+        with gzip.open(path, "rb") as stream:
+            raw = stream.read(limit + 1)
+    except (EOFError, zlib.error) as exc:
+        raise ValueError("Invalid compressed trace") from exc
+    if len(raw) > limit:
+        raise ValueError("Expanded trace exceeds 16 MiB")
+    return json.loads(raw)
+
+
+def otlp_spans(data):
+    # A concurrent sibling can be wholly contained within another sibling.
+    # Use explicit parent links, even if the child arrived first.
+    items = [
+        span
+        for resource in data["resourceSpans"]
+        for scope in resource.get("scopeSpans", [])
+        for span in scope.get("spans", [])
+    ]
+    parents = {
+        (span["traceId"], span["spanId"]): span.get("parentSpanId")
+        for span in items
+        if span.get("spanId")
+    }
+    for span in items:
+        trace = span["traceId"]
+        parent = span.get("parentSpanId")
+        seen = set()
+        while (
+            parent
+            and (trace, parent) in parents
+            and len(seen) < 8
+            and parent not in seen
+        ):
+            seen.add(parent)
+            parent = parents[trace, parent]
+        status = span.get("status", {})
+        state = status.get("code", "")
+        if state in (2, "STATUS_CODE_ERROR"):
+            state = "ERROR"
+        detail = f"{state} {status.get('message', '')} · {span.get('spanId', '')}"
+        yield (
+            int(span["startTimeUnixNano"]) / 1e6,
+            int(span["endTimeUnixNano"]) / 1e6,
+            trace,
+            "  " * len(seen) + span["name"],
+            detail,
+        )
 
 
 def trace_rows(data):
     spans = []
     active = {}
     if isinstance(data, dict) and "resourceSpans" in data:
-        for resource in data["resourceSpans"]:
-            for scope in resource.get("scopeSpans", []):
-                for span in scope.get("spans", []):
-                    spans.append(
-                        (
-                            int(span["startTimeUnixNano"]) / 1e6,
-                            int(span["endTimeUnixNano"]) / 1e6,
-                            span["traceId"],
-                            span["name"],
-                            span.get("status", {}).get("code", ""),
-                        )
-                    )
+        yield from timeline(otlp_spans(data), explicit=True)
+        return
     else:
         for event in data.get("traceEvents", []) if isinstance(data, dict) else data:
             ph = event.get("ph")
@@ -228,7 +281,7 @@ def build_rows(root):
             ),
         )
     if data.get("trace"):
-        yield from trace_rows(read(root, root / data["trace"]))
+        yield from trace_rows(load_trace(root, root / data["trace"]))
 
 
 def devices(platform, inventory):
@@ -270,7 +323,7 @@ def panel(root, kind, filename=None):
             raise ValueError(result.stderr.strip() or "Device discovery failed")
         rows = devices(kind, json.loads(result.stdout))
     elif kind == "trace" and filename:
-        rows = trace_rows(read(root, root / filename))
+        rows = trace_rows(load_trace(root, root / filename))
     else:
         render = {
             "files": files,

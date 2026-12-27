@@ -51,7 +51,7 @@ On Rex 1.1.0-preview.4, open **Elide · Live workspace**. Press a letter to chan
 | a / i | `elide-rex browse android` or `elide-rex browse ios` | Enter opens a display where available. Press u on a running target to deploy by serial or simulator UDID. Physical iOS devices are informational. |
 | x | `elide-rex trace FILE` | Browse project-local Chrome trace JSON or OTLP JSON spans on a common time axis. |
 
-The file picker lists up to 3,000 source paths and skips hidden, generated and dependency directories. Reports and traces must be UTF-8 JSON within the project, up to 16 MiB. Use `elide-rex panel files` for a JSON page or see [project tools](docs/protocol.md#project-tools-for-local-agents) for scoped automation. A test rerun executes project code.
+The file picker lists up to 3,000 source paths and skips hidden, generated and dependency directories. Reports and traces must be UTF-8 JSON within the project, up to 16 MiB. Trace files may also use gzip with a .gz suffix and the same expanded size limit. Use `elide-rex panel files` for a JSON page or see [project tools](docs/protocol.md#project-tools-for-local-agents) for scoped automation. A test rerun executes project code.
 
 **Editing.** `elide-rex edit FILE [LINE [COLUMN]]` starts Vim or Neovim with user configuration and modelines disabled. It adds Pkl highlighting and signs for measured coverage and build diagnostics. Signs clear after a change. Use / to search, u to undo, :w to save and :q to close. The original `source` command uses your preferred editor.
 

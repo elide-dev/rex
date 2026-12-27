@@ -24,3 +24,9 @@ The archive includes a PyInstaller application and a Lua interpreter built from 
 ## Consumer contract
 
 For a pinned install, download both files from `https://github.com/elide-dev/rex/releases/download/<tag>/`, verify the archive against the matching SHA-256 entry, then extract it into a temporary directory. Run the extracted `elide-rex/elide-rex setup` on the same host as Rex. Pass `--no-reload` if another tool owns the reload. Check the exit status before deleting the temporary directory. Setup copies all required files. Invoke the installed `elide-rex uninstall` to remove it. Neither operation removes project reports.
+
+## Additional integration checks
+
+Run `tests/preview.sh` with a preview Rex CLI on PATH for the Lua workspace and split test. Run `tests/notebook.sh` with an absolute `ELIDE_REX_SDK` path and an SDK whose first two evaluators are JavaScript and CEL. It accepts the packaged launcher path as its first argument. Both tests use temporary Rex servers.
+
+The packaged gallery test starts a local WebSocket fixture, checks PNG rendering in a PTY, then verifies refresh and stop. It runs from the release virtual environment. Compiling real Kotlin previews also requires an Android project, a Komodo editor bundle and JDK 17+.

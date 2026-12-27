@@ -17,6 +17,47 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SurfaceTests(unittest.TestCase):
+    def test_notebook_picker(self):
+        view = View()
+        view.sf = "s"
+        options = [
+            dict(value="js", label="JavaScript"),
+            dict(value="cel", label="CEL", detail="Expressions"),
+        ]
+        view.add(
+            dict(
+                id="menu",
+                k="select",
+                p=dict(
+                    label="Language",
+                    options=options,
+                    value="js",
+                    active="cel",
+                    open=True,
+                ),
+            ),
+            "s",
+            None,
+        )
+        text = view.render(12, 80).decode()
+        self.assertIn("Language  ·  JavaScript", text)
+        self.assertIn("› CEL   Expressions", text)
+        view.apply(["set", "menu", {"open": False}])
+        self.assertNotIn("Expressions", view.render(12, 80).decode())
+        view.add(dict(id="history", k="text", p=dict(text="old\n" * 30)), "s", None)
+        view.add(
+            dict(
+                id="editor",
+                k="editor",
+                p=dict(text="42", prompt="js ❯ ", sendable=True),
+            ),
+            "s",
+            None,
+        )
+        self.assertIn("js ❯ 42", view.render(10, 80).decode())
+        view.input(b"\033[5~", 10)
+        self.assertNotIn("js ❯ 42", view.render(10, 80).decode())
+
     def test_split_packets(self):
         buf = bytearray()
         output = []
