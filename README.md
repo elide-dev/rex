@@ -1,15 +1,28 @@
 # Elide for Rex
 
-Run Elide in a Superlogical Rex pane, inspect live results and open project tools from the command palette. This is an internal development preview. [Runtime parity tracker](https://github.com/elide-dev/runtime/issues/4558) · [Component renderer proposal](https://github.com/elide-dev/components/issues/237)
+Run Elide in a [Rex](https://www.superlogical.com/rex) pane, inspect live results and open project tools from the command palette. This preview targets Apple Silicon Macs. [Releases](https://github.com/elide-dev/rex/releases) · [Feature map](docs/features.md)
 
-## Try it
+## Install
 
-Use Python 3.11 or newer, Rex and Elide on a Unix host. From this checkout, in a Rex pane, run
+Install Rex and Elide first. Use a local Rex terminal on an Apple Silicon Mac with macOS 14 or later. The nightly bundles the adapter, its Python and Lua runtimes, the broker, the worker and device helpers.
 
 ```sh
-export PATH="$PWD:$PATH"
-elide-rex help test
+curl -fsSL https://raw.githubusercontent.com/elide-dev/rex/main/scripts/install.sh | sh
 ```
+
+Choose **Elide · Choose action…** in the palette. For the command line, put `$HOME/.local/bin` on PATH and try `elide-rex help test`. Running `elide` directly keeps its usual behavior.
+
+The installer downloads [the nightly archive](https://github.com/elide-dev/rex/releases/tag/nightly), checks SHA256SUMS and runs setup. The preview is ad hoc signed and has no Apple notarization. To inspect the installer, choose a specific release or defer reloading Rex, download the script first.
+
+```sh
+curl -fsSLo install.sh https://raw.githubusercontent.com/elide-dev/rex/main/scripts/install.sh
+sh install.sh nightly --no-reload
+rex config reload
+```
+
+Replace `nightly` with a published version tag to pin a build. Run the installer again to upgrade. It places releases under `$XDG_DATA_HOME/elide-rex` (default `~/.local/share/elide-rex`), links `~/.local/bin/elide-rex`, and registers two Lua modules alongside the Rex config. It respects `REX_CONFIG` and `XDG_CONFIG_HOME`. Configuration is checked before reload. On failure setup restores the previous launcher and configuration. Run `~/.local/bin/elide-rex uninstall` to remove the managed files and registration. Project state is preserved.
+
+## Try it
 
 In an Elide project try `elide-rex test`, `elide-rex build`, `elide-rex serve .` or `elide-rex repl`. Use the runtime's shortcuts, Page Up and Page Down to scroll, Ctrl+N and Ctrl+P to highlight controls, and Enter to activate one. Ctrl+] disconnects the foreground view. Redirected commands pass through to Elide. Use `--surface=off` on commands that support it for a plain interactive terminal.
 
@@ -17,7 +30,7 @@ The wrapper asks the runtime for a screen view over its private PTY. It reads th
 
 ## From a failed test to source
 
-Run `make broker` once for coverage and shared debugging. With Lua 5.4 and `rex` on PATH, run `elide-rex test --coverage` in a project. Select a failing test with the arrow keys. Press **Ctrl+O** to open the first source location with a column, or use **Ctrl+N** and **Enter** to choose an individual link. Rex opens a split beside the results. The adapter checks the project root and resolves symlinks before opening a file.
+With the packaged adapter, run `elide-rex test --coverage` in a project. Select a failing test with the arrow keys. Press **Ctrl+O** to open the first source location with a column, or use **Ctrl+N** and **Enter** to choose an individual link. Rex opens a split beside the results. The adapter checks the project root and resolves symlinks before opening a file.
 
 - **Inspect source** marks covered lines with `+`, missed lines with `-`, partial branches with `~` and build findings with `!`. Use `[` and `]` for missed or partial lines, `n` and `N` for findings, and the left and right arrows to pan. Press `e` to edit using your configured editor, `r` to reload and `q` to return.
 - **Browse coverage** opens the most recently modified coverage report in `.dev/reports/tests/tern`. Choose a file and press Enter to jump to its first missed line. Counts come from the report. The inspector hides coverage marks when the runtime supplied no source identity or the digest no longer matches. Build findings come from the latest build report and can be older than the file.
@@ -25,9 +38,9 @@ Run `make broker` once for coverage and shared debugging. With Lua 5.4 and `rex`
 
 For static scrollback on exit use `elide-rex test --surface=inline`, or set `ELIDE_REX_SURFACE=inline` for commands supporting flow views. The live view uses the alternate screen. After the command finishes the terminal retains a plain snapshot and the wrapper returns the original exit status.
 
-## Register Rex actions
+## Run from source
 
-Put this checkout on the login shell PATH so new windows can run `elide-rex`. Copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
+For development, use Python 3.11 or newer, Lua 5.4 or newer and Rex. Put this checkout on the login shell PATH so new windows can run `elide-rex`. If you are using the packaged installer, skip this manual configuration. Otherwise copy `plugin.lua` and `elide_board.lua` beside your Rex configuration. For the default location, from this checkout run
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/rex"
@@ -43,9 +56,9 @@ Add `require("elide_actions")` once to that directory's `init.lua`. Check with `
 | 1.0.1 | Elide · Open workspace | A shell beside project information. The other actions open individual command panes. |
 | 1.1.0-preview.4 | Elide · Live workspace | A Lua block with a five-second broker summary, keyboard selection and action splits. Use j/k, Enter and r. Requires the broker. |
 
-## Build the helpers
+## Build the helpers from source
 
-Check out `elide-dev/runtime` at the revision in [.elide-revision](.elide-revision) or a compatible revision beside this checkout as `../elide`. The Cargo workspace links its project-session and embed-host crates. Use rustup, Cap'n Proto, Bun and, for iOS, Xcode on Apple Silicon.
+Building the native helpers requires access to the private runtime repo. Check out `elide-dev/runtime` at the revision in [.elide-revision](.elide-revision) or a compatible revision beside this checkout as `../elide`. The Cargo workspace links its project-session and embed-host crates. Use rustup, Cap'n Proto, Bun and, for iOS, Xcode on Apple Silicon.
 
 ```sh
 make broker
@@ -66,7 +79,7 @@ Tests also use Lua 5.4, jq, Elide and Rex. The smoke test starts a temporary Rex
 | `elide-rex inspect FILE [LINE [COLUMN]]` | View annotated source. Redirect stdout for numbered text. |
 | `elide-rex paused` | Follow the project debugger in another terminal. |
 | `elide-rex source FILE` | Open a project file in VISUAL, EDITOR or vi. |
-| `elide-rex diagnostics < build.log` | Group compiler diagnostics by file and print source links. Requires Lua. |
+| `elide-rex diagnostics < build.log` | Group compiler diagnostics by file and print source links. Uses bundled Lua. |
 | `elide-rex link 'elide://help?topic=test'` | Route an explicit link through the shared parser. Review the target before running build or debug links. |
 | `elide-rex compose FILE.kt` | Print a private local preview URL with a runtime offering `tern compose open`. Keep the URL private. |
 | `elide-rex android --help`, `elide-rex ios --help` | Manage devices and inspect display options. Mirroring requires a compatible graphics and input path. |
@@ -79,4 +92,4 @@ The [Tern source revision](https://github.com/elide-dev/tern/tree/1e3dcca9367e16
 
 The adapter draws one active screen at a time. Server latency uses a peak-preserving text chart in wide panes. Rich charts, image blobs, embedded web content and some host actions remain incomplete. Inline snapshots are static. Editing uses an external editor. Automatic device routing, widget parity and agent UI integration still need host adapters. Device hardware, SDK evaluation and graphical mirroring require separate validation.
 
-See the [feature map](docs/features.md) for remaining work.
+See the [feature map](docs/features.md) for remaining work and [distribution guide](docs/distribution.md) for release details.

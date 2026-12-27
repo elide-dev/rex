@@ -1,3 +1,4 @@
+local launcher = "elide-rex" -- replaced by the installer
 -- Load from Rex init.lua with dofile. Put elide-rex on the shell PATH.
 local function cwd()
   local ok, result = pcall(rex.block.call, "com.superlogical.terminal", "pwd", {})
@@ -47,7 +48,7 @@ local function launch(item)
   if not dir or dir == "" then
     return
   end
-  local command = { "elide-rex", item[1], item[3] }
+  local command = { launcher, item[1], item[3] }
   if item[1] == "inspect" or item[1] == "link" or item[1] == "compose" or item[1] == "source" then
     command[3] = rex.ui.input({ title = item[1] == "link" and "Elide link" or "File relative to the project root" })
     if not command[3] or command[3] == "" then
@@ -62,7 +63,7 @@ local function launch(item)
   end
   local layout
   if item[1] == "workspace" then
-    layout = rex.layout.horizontal(0.6, pane(nil), pane({ "elide-rex", "project", "info" }))
+    layout = rex.layout.horizontal(0.6, pane(nil), pane({ launcher, "project", "info" }))
   else
     layout = pane(command)
   end

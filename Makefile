@@ -1,4 +1,5 @@
-.PHONY: all broker devices test
+.PHONY: all broker devices test test-unit test-public package
+TAG ?= nightly
 all: broker devices
 broker:
 	cargo build --locked
@@ -9,11 +10,22 @@ devices:
 ifeq ($(shell uname -sm),Darwin arm64)
 	bun scripts/build-ios.ts
 endif
-test: broker
-	cargo test --locked
-	python3 tests/broker.py
+test-public:
 	bun test tests
 	python3 -m unittest discover -s tests
-	rex config check plugin.lua
 	@for test in tests/*.lua; do lua "$$test" || exit 1; done
+	sh -n scripts/install.sh
+	bash -n scripts/publish.sh
+test-unit: broker
+	cargo test --locked
+	python3 tests/broker.py
+	$(MAKE) test-public
+test: test-unit
+	rex config check plugin.lua
 	./tests/rex.sh
+package: devices
+	test "$$(git -C ../elide rev-parse HEAD)" = "$$(cat .elide-revision)"
+	RUSTFLAGS="--remap-path-prefix=$$HOME=~" cargo build --release --locked
+	python3 -m venv .dev/release/venv
+	.dev/release/venv/bin/python -m pip install -r scripts/requirements.txt
+	.dev/release/venv/bin/python scripts/package.py --tag "$(TAG)"

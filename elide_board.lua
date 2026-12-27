@@ -1,3 +1,4 @@
+local launcher = "elide-rex" -- replaced by the installer
 -- Rex 1.1 preview. The block owns navigation, the broker owns project state.
 local actions = {
   { "Project tests", "tests" },
@@ -27,7 +28,7 @@ local function refresh(self)
   if rex.exec.login_path then
     opts.env = { PATH = rex.exec.login_path() }
   end
-  local result, why = rex.exec({ "elide-rex", "summary" }, opts)
+  local result, why = rex.exec({ launcher, "summary" }, opts)
   local ok, value = pcall(rex.json.decode, result and result.stdout or "")
   if ok and type(value) == "table" and value.root then
     self.summary = value
@@ -60,7 +61,7 @@ local function press(self, event)
         flavor = "com.superlogical.terminal.shell",
         options = {
           cwd = root,
-          command = { "elide-rex", action[2], action[3] },
+          command = { launcher, action[2], action[3] },
           exit = { on_completion = false },
         },
       }),

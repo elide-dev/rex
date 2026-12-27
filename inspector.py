@@ -11,10 +11,11 @@ import subprocess
 import sys
 import textwrap
 
+from layout import DIST, LAUNCHER
 from project import source
 from surface import clean, clipped
 
-BROKER = Path(__file__).resolve().parent / "dist/elide-rex-broker"
+BROKER = DIST / "elide-rex-broker"
 MAX_SOURCE = 2 << 20
 
 
@@ -231,7 +232,7 @@ def inspect(win, root, name, line=1, column=1, run=None):
                 try:
                     subprocess.run(
                         [
-                            str(Path(__file__).with_name("elide-rex")),
+                            str(LAUNCHER),
                             "source",
                             str(path),
                             str(line),

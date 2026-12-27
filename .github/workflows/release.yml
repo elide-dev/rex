@@ -1,0 +1,81 @@
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'nightly or a new version tag, e.g. v0.1.0-preview.1'
+        required: true
+        default: nightly
+permissions:
+  contents: read
+concurrency:
+  group: rex-release
+  cancel-in-progress: false
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main' && github.repository == 'elide-dev/rex'
+    environment: release
+    runs-on: macos-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || 'nightly' }}
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: rex
+          persist-credentials: false
+      - name: Check release inputs
+        id: pin
+        run: |
+          [[ "$RELEASE_TAG" == nightly || "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          revision=$(cat rex/.elide-revision)
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: elide-dev/runtime
+          ref: ${{ steps.pin.outputs.revision }}
+          ssh-key: ${{ secrets.ELIDE_RUNTIME_DEPLOY_KEY }}
+          persist-credentials: false
+          path: elide
+          sparse-checkout: |
+            crates/embed-host
+            crates/project-session
+            protocol
+            third_party
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - uses: step-security/setup-bun@f6f5dadeac34f70c7828f731569e8d6e8330b8fb
+        with:
+          bun-version: 1.4.5
+      - name: Build and test native helpers
+        working-directory: rex
+        run: |
+          brew install capnp lua
+          test "$(git -C ../elide rev-parse HEAD)" = "$(cat .elide-revision)"
+          make test-unit
+          make package TAG="$RELEASE_TAG"
+      - name: Exercise install, upgrade, rollback and removal with Rex
+        working-directory: rex
+        run: |
+          curl -fsSL --retry 3 https://blob.superlogical.com/download/rex-app/stable/latest.dmg -o "$RUNNER_TEMP/Rex.dmg"
+          mount="$RUNNER_TEMP/rex-app"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$RUNNER_TEMP/Rex.dmg"
+          trap 'hdiutil detach -quiet "$mount"' EXIT
+          cli=$(find "$mount" -type f -name rex -print -quit)
+          test -x "$cli"
+          cli_dir=$(dirname "$cli")
+          export PATH="$cli_dir:$PATH"
+          rex config check plugin.lua
+          tests/test_package.sh
+      - name: Publish verified archive
+        working-directory: rex
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish.sh "$RELEASE_TAG"

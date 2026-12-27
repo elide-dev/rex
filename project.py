@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+from layout import LUA
 
 
 def request(broker, state, op, **fields):
@@ -53,7 +54,7 @@ def legacy_socket(broker, state):
 
 def link_command(root, tools, url):
     parsed = subprocess.run(
-        ["lua", str(tools), "link", url], capture_output=True, text=True
+        [LUA, str(tools), "link", url], capture_output=True, text=True
     )
     if parsed.returncode:
         raise SystemExit("Invalid Elide link")

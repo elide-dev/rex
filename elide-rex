@@ -12,7 +12,8 @@ import sys
 
 from surface import run
 
-DIST = Path(__file__).resolve().parent / "dist"
+from layout import BUNDLED, DIST, LAUNCHER, LUA, ROOT
+
 STATE = (
     Path(os.environ.get("ELIDE_REX_STATE", "~/.local/state/elide-rex"))
     .expanduser()
@@ -27,8 +28,21 @@ def project():
 
 
 def main(args):
+    if args and args[0] in ("setup", "uninstall"):
+        from installation import configure
+
+        return configure(args)
+    if args == ["--version"]:
+        print(
+            "elide-rex",
+            json.loads((ROOT / "version.json").read_text())["version"]
+            if BUNDLED
+            else "development",
+        )
+        return 0
     if not args or args == ["--help"]:
         print("""elide-rex <Elide command> [options]
+elide-rex setup | uninstall | --version
 elide-rex coverage [--json] | inspect FILE [LINE [COLUMN]]
 elide-rex link URL | diagnostics < compiler.log | source FILE | summary | workspace | tests [subject] | paused | debug [source] | notebook [language]
 elide-rex compose FILE | android COMMAND | ios COMMAND | broker [request]
@@ -42,7 +56,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
     runtime = shutil.which(ELIDE)
     tools = DIST.parent / "plugin" / "tools.lua"
     if mode == "diagnostics":
-        os.execvp("lua", ["lua", str(tools), mode, str(root)])
+        os.execvp(LUA, [LUA, str(tools), mode, str(root)])
     if mode in ("coverage", "inspect"):
         from inspector import show
 
@@ -156,8 +170,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
             str(root),
             "--shell=none",
             "--",
-            sys.executable,
-            str(Path(__file__).resolve()),
+            str(LAUNCHER),
             *route,
         ]
         result = subprocess.run(command, capture_output=True, timeout=8)

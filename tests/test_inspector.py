@@ -4,10 +4,11 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from inspector import Document, coverage, totals
+from inspector import BROKER, Document, coverage, totals
 from surface import View, chart_rows, packets
 
 
+@unittest.skipUnless(BROKER.is_file(), "Run make broker for native report validation")
 class Reports(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

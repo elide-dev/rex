@@ -92,10 +92,13 @@ class SurfaceTests(unittest.TestCase):
                 try:
                     end = time.monotonic() + 12
                     out = b""
-                    while time.monotonic() < end and b"--test-name-pattern" not in out:
+                    while (
+                        time.monotonic() < end
+                        and b"Run tests, or only those" not in out
+                    ):
                         if select.select([master], [], [], 0.2)[0]:
                             out += os.read(master, 65536)
-                    self.assertIn(b"--test-name-pattern", out)
+                    self.assertIn(b"Run tests, or only those", out)
                     self.assertNotIn(b"\x1b_tsp;", out)
                     termios.tcsetwinsize(slave, (16, 42))
                     resized = b""
