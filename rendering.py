@@ -460,6 +460,16 @@ class Layout:
         if kind == "meter":
             return [list(meter(p, min(14, w)))]
         if kind == "button":
+            if actions := self.v.source_actions(p):
+                return list(
+                    pack(
+                        [
+                            [Span(" " + title + " ", "strong", "button", event, k)]
+                            for title, event in actions
+                        ],
+                        w,
+                    )
+                )
             _, _, ev = next(self.v.rows(k, descend=False))
             title = label(
                 p.get("text") or p.get("aria") or p.get("title") or p.get("icon")

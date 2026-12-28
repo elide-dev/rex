@@ -3,7 +3,7 @@
 
 import json
 import os
-import shlex
+import source_actions
 from project import link_command, legacy_socket, source, summary
 from pathlib import Path
 import shutil
@@ -169,15 +169,8 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
             rest = rest[:1]
         if len(rest) != 1:
             raise SystemExit("Expected a file relative to the project root")
-        cmd = shlex.split(os.getenv("VISUAL") or os.getenv("EDITOR") or "vi")
-        filename = source(root, rest[0])
-        if location and location[0]:
-            if Path(cmd[0]).name in ("vi", "vim", "nvim", "nano", "emacs"):
-                cmd.append("+" + location[0])
-            elif Path(cmd[0]).name in ("code", "cursor"):
-                cmd.append("--goto")
-                filename += ":" + location[0] + ":" + (location[1] or "1")
-        os.execvp(cmd[0], [*cmd, filename])
+        cmd = source_actions.command(source(root, rest[0]), *(location[:2]))
+        os.execvp(cmd[0], cmd)
     if mode == "workspace":
         os.execvp(
             "rex", ["rex", "window", "new", "Elide · " + root.name, "-c", str(root)]
@@ -269,12 +262,47 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
                 *rest,
             ]
 
-    def follow(url):
+    def follow(url, destination="editor"):
         route = link_command(root, tools, url)
         if route[0] == "source":
-            route = ["inspect", *route[1:]]
+            _, filename, line, column = route
+            if destination == "github":
+                link = source_actions.github(root, filename, line)
+                if not link:
+                    raise ValueError("No GitHub link for this file")
+                subprocess.Popen(
+                    ["open" if sys.platform == "darwin" else "xdg-open", link],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+            if destination == "edit":
+                route = ["edit", filename, line or "1", column or "1"]
+            else:
+                cmd = source_actions.command(
+                    filename, line, column, destination == "vscode"
+                )
+                if Path(cmd[0]).name in (
+                    "code",
+                    "code-insiders",
+                    "cursor",
+                    "zed",
+                    "subl",
+                    "open",
+                    "windsurf",
+                ):
+                    subprocess.Popen(
+                        cmd,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return
+                route = ["source", filename, line or "1", column or "1"]
         if route[0] not in (
-            "inspect",
+            "edit",
+            "source",
             "help",
             "debug",
             "tests",

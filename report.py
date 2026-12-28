@@ -253,6 +253,15 @@ class Report:
                 body += tag("div", "choices scroll", options)
             cls = "picker"
         elif kind == "button":
+            if actions := self.v.source_actions(p):
+                return tag(
+                    "div",
+                    "source-actions",
+                    "".join(
+                        tag("span", "destination", text(title), self.action(event))
+                        for title, event in actions
+                    ),
+                )
             ev = next(self.v.rows(k, descend=False))[2]
             attr = self.action(ev)
             cls += (

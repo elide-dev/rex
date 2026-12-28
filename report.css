@@ -670,3 +670,14 @@ th:not(.grow) {
     gap: 8px;
   }
 }
+.source-actions {
+ display: inline-flex;
+ flex-wrap: wrap;
+ font: 500 12px/1.6 var(--eld-font-sans);
+ background: var(--hover);
+ border-radius: 6px;
+ overflow: hidden;
+}
+.destination { padding: 4px 10px; }
+.destination + .destination {border-left: 1px solid var(--border)}
+.destination[data-focus] {background: var(--primary-soft); color:var(--primary-emphasis)}

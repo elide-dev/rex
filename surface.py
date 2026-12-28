@@ -131,6 +131,20 @@ class View:
         self.menu = None
         self.chunks = bytearray()
         self.follow_editor = True
+        self.destinations = {}
+
+    def source_actions(self, p):
+        href = p.get("href", "")
+        if p.get("disabled") or not str(href).startswith("elide://source?"):
+            return []
+        from source_actions import destinations
+
+        if href not in self.destinations:
+            self.destinations[href] = [
+                (title, dict(href=href, destination=target))
+                for title, target in destinations(href)
+            ]
+        return self.destinations[href]
 
     def attach(self, key, parent, before):
         if parent == key:
@@ -463,7 +477,10 @@ class View:
             return packet(b"e", sf=self.sf, **event)
         if follow:
             try:
-                follow(event["href"])
+                if "destination" in event:
+                    follow(event["href"], event["destination"])
+                else:
+                    follow(event["href"])
             except (SystemExit, ValueError, OSError, subprocess.TimeoutExpired) as exc:
                 self.notice = clean(str(exc)).replace("\n", " ")
         return b""
