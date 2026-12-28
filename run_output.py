@@ -120,3 +120,94 @@ def outcomes(raw):
             }.get(str(status), "")
         )
     return by_name
+
+
+def render(report, reports, children):
+    from report import highlight, quantity, tag, text
+
+    files = artifacts(report.v.nodes[reports][1])
+    if not files:
+        return "".join(report.node(i) for i in children)
+    active = report.v.output if report.v.output in files else "overview"
+    controls = "".join(
+        tag(
+            "span",
+            "report-choice" + (" chosen" if name == active else ""),
+            title,
+            report.action({"report": name})
+            + (f' data-page="{text(name)}"' if name == active else ""),
+        )
+        for title, name in choices(files)
+    )
+    toolbar = tag("div", "row output-tools", controls)
+    if active != "overview":
+        try:
+            raw = contents(files[active])
+            if active == "coverage.json":
+                raw = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
+            if active in ("progress.log", "coverage.json") and len(raw) < 64000:
+                detail = tag(
+                    "pre", "output syntax", "\n".join(highlight(raw, "json", ""))
+                )
+            else:
+                detail = tag("pre", "output", text(raw))
+        except (OSError, ValueError, RecursionError):
+            detail = tag(
+                "div",
+                "muted",
+                "Preview unavailable. Reports must be UTF-8 text up to 2 MiB.",
+            )
+        return toolbar + tag("div", "scroll report-preview", detail)
+    console = "".join(
+        report.node(i)
+        for i in children
+        if i != reports and report.v.nodes[i][0] != "empty"
+    )
+    try:
+        spans = (
+            timeline(contents(files["progress.log"])) if "progress.log" in files else []
+        )
+    except (OSError, ValueError):
+        spans = []
+    if console:
+        console = tag("div", "console", tag("div", "strong", "Console") + console)
+    if not spans:
+        return toolbar + (
+            console or "".join(report.node(i) for i in children if i != reports)
+        )
+    rows = ""
+    results = {}
+    if (
+        "results.tap" in files
+        and files["results.tap"].parent == files["progress.log"].parent
+    ):
+        try:
+            results = outcomes(contents(files["results.tap"]))
+        except (OSError, ValueError):
+            pass
+    for offset, name, duration, outcome, step in spans[-200:]:
+        if step:
+            outcome = results.get(name) or outcome
+        status = "error" if outcome in ("failure", "Failed", "Aborted") else "muted"
+        rows += tag(
+            "tr",
+            "step" if step else "task",
+            tag("td", "value muted end", quantity(f"+{offset} ms"))
+            + tag("td", "grow", text(name))
+            + tag("td", status, text(outcome))
+            + tag(
+                "td",
+                "value end",
+                quantity(f"{duration} ms") if duration is not None else "…",
+            ),
+        )
+    title = "Run activity" if len(spans) <= 200 else "Run activity · last 200 entries"
+    return (
+        toolbar
+        + console
+        + tag(
+            "div",
+            "activity",
+            tag("div", "strong", title) + tag("div", "scroll", tag("table", "", rows)),
+        )
+    )

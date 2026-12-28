@@ -3,7 +3,7 @@
 from html import escape
 from functools import lru_cache
 import re
-from rendering import button_label, label, clean, syntax
+from rendering import Element, button_label, label, clean, syntax
 
 
 def text(v):
@@ -235,14 +235,12 @@ class Report:
             attr,
         )
 
-    def table(self, k, p):
-        cols = list(p["cols"])
-        if p.get("role") == "coverage-files" and not any(
-            c["id"] == "lines" for c in cols
-        ):
-            cols.append(dict(id="lines", head="Lines", align="end"))
-
-        coverage = p.get("role") == "coverage-files"
+    def table(self, el):
+        if not el.table:
+            return self.fallback(el)
+        k, p = el.key, el.props
+        cols = el.columns()
+        coverage = el.role == "coverage-files"
         tests = any(c["id"] == "status" for c in cols) and any(
             c["id"] == "name" for c in cols
         )
@@ -337,331 +335,297 @@ class Report:
             )
         return table
 
-    def output(self, reports, children):
-        from run_output import artifacts, choices, contents, outcomes, timeline
+    def children(self, keys):
+        return "".join(self.node(key) for key in keys)
 
-        files = artifacts(self.v.nodes[reports][1])
-        if not files:
-            return "".join(self.node(i) for i in children)
-        active = self.v.output if self.v.output in files else "overview"
-        controls = "".join(
-            tag(
-                "span",
-                "report-choice" + (" chosen" if name == active else ""),
-                title,
-                self.action({"report": name})
-                + (f' data-page="{text(name)}"' if name == active else ""),
-            )
-            for title, name in choices(files)
+    def container(self, el, body="", attrs="", *, extra="", children=None):
+        """Apply layout once, including to custom headings and controls."""
+        p = el.props
+        kind = "col" if el.split else token(el.kind)
+        layout = {"navpane": "scroll navpane", "frames-split": "split"}.get(
+            p.get("key")
         )
-        toolbar = tag("div", "row output-tools", controls)
-        if active != "overview":
-            try:
-                raw = contents(files[active])
-                if active == "coverage.json":
-                    import json
-
-                    raw = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
-                if active in ("progress.log", "coverage.json") and len(raw) < 64000:
-                    detail = tag(
-                        "pre", "output syntax", "\n".join(highlight(raw, "json", ""))
-                    )
-                else:
-                    detail = tag("pre", "output", text(raw))
-            except (OSError, ValueError, RecursionError):
-                detail = tag(
-                    "div",
-                    "muted",
-                    "Preview unavailable. Reports must be UTF-8 text up to 2 MiB.",
-                )
-            return toolbar + tag("div", "scroll report-preview", detail)
-        console = "".join(
-            self.node(i)
-            for i in children
-            if i != reports and self.v.nodes[i][0] != "empty"
-        )
-        try:
-            spans = (
-                timeline(contents(files["progress.log"]))
-                if "progress.log" in files
-                else []
-            )
-        except (OSError, ValueError):
-            spans = []
-        if console:
-            console = tag("div", "console", tag("div", "strong", "Console") + console)
-        if not spans:
-            return toolbar + (
-                console or "".join(self.node(i) for i in children if i != reports)
-            )
-        rows = ""
-        results = {}
-        if (
-            "results.tap" in files
-            and files["results.tap"].parent == files["progress.log"].parent
-        ):
-            try:
-                results = outcomes(contents(files["results.tap"]))
-            except (OSError, ValueError):
-                pass
-        for offset, name, duration, outcome, step in spans[-200:]:
-            if step:
-                outcome = results.get(name) or outcome
-            status = "error" if outcome in ("failure", "Failed", "Aborted") else "muted"
-            rows += tag(
-                "tr",
-                "step" if step else "task",
-                tag("td", "value muted end", quantity(f"+{offset} ms"))
-                + tag("td", "grow", text(name))
-                + tag("td", status, text(outcome))
-                + tag(
-                    "td",
-                    "value end",
-                    quantity(f"{duration} ms") if duration is not None else "…",
-                ),
-            )
-        title = (
-            "Run activity" if len(spans) <= 200 else "Run activity · last 200 entries"
-        )
-        return (
-            toolbar
-            + console
-            + tag(
-                "div",
-                "activity",
-                tag("div", "strong", title)
-                + tag("div", "scroll", tag("table", "", rows)),
-            )
-        )
-
-    def node(self, k):
-        kind, p = self.v.nodes[k]
-        if p.get("hidden"):
-            return ""
-        role = token(p.get("role"))
-        children = list(self.v.children.get(k, []))
-        cls = token(kind) + " " + role
-        body = attr = ""
-        if role == "info-member":
-            opener = next(
+        if el.role == "help-doc":
+            attrs += " data-document"
+        cls = " ".join(
+            filter(
+                None,
                 (
-                    i
-                    for i in children
-                    if self.v.nodes[i][1].get("role") == "info-member-open"
+                    kind,
+                    token(el.role),
+                    layout,
+                    extra,
+                    "between" if p.get("justify") == "between" else "",
                 ),
-                None,
             )
-            if opener:
-                children.remove(opener)
-                ev = next(self.v.rows(opener, descend=False))[2]
-                return tag(
-                    "div",
-                    "member-row",
-                    "".join(self.node(i) for i in children) + tag("span", "muted", "→"),
-                    self.action(ev),
-                )
-        if role == "run-output":
-            reports = next(
-                (i for i in children if self.v.nodes[i][1].get("key") == "reports"),
-                None,
-            )
-            if reports:
-                return tag("div", "col test-output", self.output(reports, children))
-        if role == "test-diagnostics":
-            trace = [i for i in children if self.v.nodes[i][0] == "code"]
-            if trace:
-                body = "".join(self.node(i) for i in children if i not in trace)
-                body += tag(
-                    "div",
-                    "trace-toggle muted",
-                    "⌄ Hide stack trace" if self.v.trace_open else "› Stack trace",
-                    self.action({"stack": True}),
-                )
-                if self.v.trace_open:
-                    body += "".join(
-                        tag("pre", "output", text(self.v.nodes[i][1])) for i in trace
-                    )
-                return tag("div", "col test-diagnostics", body)
-        if role == "test-list":
-            children = [i for i in children if self.v.nodes[i][1].get("key") != "about"]
-        if kind == "md":
-            return tag("article", "article", article(p, self.action))
-        if kind == "breadcrumb":
-            trail = []
-            previous = None
-            for item in p["items"]:
-                if label(item) != previous:
-                    trail.append(
-                        tag(
-                            "span",
-                            "crumb",
-                            text(item),
-                            self.action(dict(ev="select", id=k, item=item["id"])),
-                        )
-                    )
-                previous = label(item)
-            body = "　›　".join(trail)
-        elif role == "help-search":
-            body = tag(
-                "span", "search-text", text(p.get("text") or p.get("placeholder"))
-            ) + tag("kbd", "", "/")
-            attr = self.action({"search": True})
-        elif kind == "section" and isinstance(p.get("head"), list):
-            closed = self.v.collapsed(k)
-            body = tag(
+        )
+        return tag(
+            "div",
+            cls,
+            body + self.children(el.children if children is None else children),
+            attrs,
+        )
+
+    def fallback(self, el):
+        body = "".join(
+            tag("div", "text", text(value), self.action(event))
+            for _, value, event in self.v.rows(el.key, descend=False)
+        )
+        return self.container(el, body)
+
+    def raw(self, el):
+        raw = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", label(el.props))
+        return tag("pre", "output", text(raw.strip("\n")))
+
+    def section(self, el):
+        head, toggle, children = el.section(self.v)
+        if head is None:
+            return self.container(el)
+        inline = isinstance(head, list)
+        title = self.spans(head) if inline else self.node(head)
+        if toggle:
+            indicator = "›" if self.v.collapsed(el.key) else "⌄"
+            title = tag(
                 "div",
-                "nav-head",
-                ("›　" if closed else "⌄　") + self.spans(p["head"]),
-                self.action({"section": k}),
+                "nav-head" if inline else "row section-control",
+                indicator + ("　" if inline else "") + title,
+                self.action(toggle),
             )
-            if closed:
-                children = []
-        elif kind == "section" and p.get("head") in children:
-            head = p["head"]
-            children.remove(head)
-            body = self.node(head)
-            cls += " col"
-            if p.get("collapsible"):
-                closed = self.v.collapsed(k)
-                body = tag(
-                    "div",
-                    "row section-control",
-                    ("›" if closed else "⌄") + body,
-                    self.action({"section": k}),
+        return self.container(
+            el, title, extra="" if inline else "col", children=children
+        )
+
+    def card(self, el):
+        p = el.props
+        head = tag(
+            "div", "row", text(p.get("head")) + tag("span", "meta", text(p.get("meta")))
+        )
+        end = [
+            i
+            for i in el.children
+            if i == p.get("end") or self.v.nodes[i][1].get("role") == "test-actions"
+        ]
+        return self.container(
+            el,
+            tag("div", "head", head + self.children(end)),
+            children=[i for i in el.children if i not in end],
+        )
+
+    def item(self, el):
+        p = el.props
+        parent = self.v.parents[el.key]
+        attr = self.action(dict(ev="select", id=parent, item=el.key))
+        body = text(p.get("label"))
+        if p.get("detail"):
+            body += tag("div", "muted search-detail", text(p["detail"]))
+        selected = self.v.nodes[parent][1].get("selected", "")
+        current = selected and (
+            selected == el.key or selected.rsplit(".", 1)[-1] == p.get("key")
+        )
+        if current:
+            attr += f' data-reveal="{text(el.key)}"'
+        return self.container(el, body, attr, extra="current" if current else "")
+
+    def picker(self, el):
+        choices = self.v.rows(el.key, descend=False)
+        _, summary, ev = next(choices)
+        body = tag("div", "select", text(summary) + "　⌄", self.action(ev))
+        options = "".join(
+            tag("div", "option", text(t), self.action(event)) for _, t, event in choices
+        )
+        return tag(
+            "div",
+            "picker",
+            body + (tag("div", "choices scroll", options) if options else ""),
+        )
+
+    def button(self, el):
+        p = el.props
+        if actions := self.v.source_actions(p):
+            return self.destinations(actions)
+        ev = next(self.v.rows(el.key, descend=False))[2]
+        variant = token(p.get("variant")) + (" disabled" if p.get("disabled") else "")
+        title, keys = button_label(p)
+        body = text(title) + (tag("kbd", "", text(keys)) if keys else "")
+        return self.container(el, body, self.action(ev), extra=variant)
+
+    def choices(self, el):
+        crumb = el.kind == "breadcrumb"
+        parts = []
+        for item, event, active in el.choices():
+            attr = self.action(event)
+            if crumb:
+                parts.append(tag("span", "crumb", text(item), attr))
+            else:
+                if active:
+                    attr += f' data-page="{text(item["id"])}"'
+                parts.append(
+                    tag("div", "tab active" if active else "tab", text(item), attr)
                 )
-                if closed:
-                    children = []
-        elif kind == "empty":
-            body = tag("span", "strong", text(p.get("title"))) + tag(
-                "div", "muted", text(p.get("text"))
-            )
-        elif kind in ("ansi", "log", "pre"):
-            raw = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", label(p))
-            return tag("pre", "output", text(raw.strip("\n")))
-        elif kind == "progress":
-            body = tag("span", "muted", text(p.get("text"))) + bar(p)
-        elif kind == "item":
-            attr = self.action(dict(ev="select", id=self.v.parents[k], item=k))
-            body = text(p.get("label"))
-            if p.get("detail"):
-                body += tag("div", "muted search-detail", text(p["detail"]))
-            selected = self.v.nodes[self.v.parents[k]][1].get("selected", "")
-            if selected and (
-                selected == k or selected.rsplit(".", 1)[-1] == p.get("key")
-            ):
-                cls += " current"
-                attr += f' data-reveal="{text(k)}"'
-        elif kind == "text":
-            body = self.spans(p)
-        elif kind == "select" and role == "project-runs":
-            choices = self.v.rows(k, descend=False)
-            _, summary, ev = next(choices)
-            body = tag("div", "select", text(summary) + "　⌄", self.action(ev))
-            options = "".join(
-                tag("div", "option", text(t), self.action(event))
-                for _, t, event in choices
-            )
-            if options:
-                body += tag("div", "choices scroll", options)
-            cls = "picker"
-        elif kind == "button":
-            if actions := self.v.source_actions(p):
-                return self.destinations(actions)
-            ev = next(self.v.rows(k, descend=False))[2]
-            attr = self.action(ev)
-            cls += (
-                " "
-                + token(p.get("variant"))
-                + (" disabled" if p.get("disabled") else "")
-            )
-            title, keys = button_label(p)
-            body = text(title)
-            if keys:
-                body += tag("kbd", "", text(keys))
-        elif kind == "badge":
-            cls += " " + token(p.get("tone"))
-            body = text(p)
-        elif kind == "tabs":
-            for i in p["items"]:
-                ev = dict(ev="select", id=k, item=i["id"])
-                body += tag(
-                    "div",
-                    "tab active" if i["id"] == p.get("active") else "tab",
-                    text(i),
-                    self.action(ev)
-                    + (
-                        f' data-page="{text(i["id"])}"'
-                        if i["id"] == p.get("active")
-                        else ""
-                    ),
-                )
-        elif kind == "stats":
-            for i in p["items"]:
-                body += tag(
+        return self.container(el, ("　›　" if crumb else "").join(parts))
+
+    def stats(self, el):
+        return self.container(
+            el,
+            "".join(
+                tag(
                     "div",
                     "stat",
                     tag("span", "muted", text(i["label"]))
                     + tag("b", token(i.get("tone")), quantity(i["value"]))
                     + tag("div", "sub", text(i.get("sub"))),
                 )
-        elif kind == "kv":
-            if role == "test-duration":
-                return tag(
-                    "div",
-                    "test-facts muted",
-                    " · ".join(self.spans(i["v"]) for i in p["items"]),
-                )
-            return tag(
-                "dl",
-                "",
-                "".join(
-                    tag("dt", "", text(i["k"])) + tag("dd", "", self.spans(i["v"]))
-                    for i in p["items"]
-                ),
+                for i in el.props["items"]
+            ),
+        )
+
+    def facts(self, el):
+        return tag(
+            "dl",
+            "",
+            "".join(
+                tag("dt", "", text(i["k"])) + tag("dd", "", self.spans(i["v"]))
+                for i in el.props["items"]
+            ),
+        )
+
+    def empty(self, el):
+        return self.container(
+            el,
+            tag("span", "strong", text(el.props.get("title")))
+            + tag("div", "muted", text(el.props.get("text"))),
+        )
+
+    def search(self, el):
+        p = el.props
+        return self.container(
+            el,
+            tag("span", "search-text", text(p.get("text") or p.get("placeholder")))
+            + tag("kbd", "", "/"),
+            self.action({"search": True}),
+        )
+
+    def member(self, el):
+        opener = next(
+            (
+                i
+                for i in el.children
+                if self.v.nodes[i][1].get("role") == "info-member-open"
+            ),
+            None,
+        )
+        if not opener or self.v.nodes[opener][1].get("hidden"):
+            return self.container(el)
+        ev = next(self.v.rows(opener, descend=False))[2]
+        body = self.children(i for i in el.children if i != opener)
+        return tag(
+            "div", "member-row", body + tag("span", "muted", "→"), self.action(ev)
+        )
+
+    def diagnostics(self, el):
+        trace = [
+            i
+            for i in el.children
+            if self.v.nodes[i][0] == "code" and not self.v.nodes[i][1].get("hidden")
+        ]
+        if not trace:
+            return self.container(el)
+        body = self.children(i for i in el.children if i not in trace)
+        body += tag(
+            "div",
+            "trace-toggle muted",
+            "⌄ Hide stack trace" if self.v.trace_open else "› Stack trace",
+            self.action({"stack": True}),
+        )
+        if self.v.trace_open:
+            body += "".join(
+                tag("pre", "output", text(self.v.nodes[i][1])) for i in trace
             )
-        elif kind == "meter":
-            return bar(p)
-        elif kind == "code":
-            return code(p)
-        elif kind == "table" and p.get("cols"):
-            return self.table(k, p)
-        elif kind == "card":
-            if role == "request-detail" and p.get("head") == "No request selected":
-                return ""
-            head = tag(
-                "div",
-                "row",
-                text(p.get("head")) + tag("span", "meta", text(p.get("meta"))),
-            )
-            if role == "test-detail":
-                for i in children[:]:
-                    if self.v.nodes[i][1].get("role") == "test-actions":
-                        children.remove(i)
-                        head += self.node(i)
-            if p.get("end") in children:
-                children.remove(p["end"])
-                head += self.node(p["end"])
-            body = tag("div", "head", head)
-        elif kind == "row" and p.get("justify") == "between":
-            cls += " between"
-        elif kind not in ("col", "row", "buttons", "scroll", "icon"):
-            for _, value, event in self.v.rows(k, descend=False):
-                body += tag("div", "text", text(value), self.action(event))
-        if role == "help-doc":
-            attr += " data-document"
-        if p.get("key") == "navpane":
-            cls += " scroll navpane"
-        if p.get("key") == "frames-split":
-            cls += " split"
-        if role in ("test-layout", "coverage-layout"):
-            cls = "col " + role
-        if role == "test-layout" and any(
+        return self.container(el, body, children=[])
+
+    def results(self, el):
+        children = el.children
+        if any(
             self.v.nodes[i][1].get("role") == "test-diagnostics"
             for j in children
-            for i in self.v.children.get(j, [])
+            for i in self.v.children.get(j, ())
         ):
-            children.sort(key=lambda j: self.v.nodes[j][1].get("role") != "test-detail")
-        return tag("div", cls, body + "".join(self.node(i) for i in children), attr)
+            children = sorted(
+                children, key=lambda j: self.v.nodes[j][1].get("role") != "test-detail"
+            )
+        return self.container(el, children=children)
+
+    def output(self, el):
+        from run_output import render
+
+        reports = next(
+            (i for i in el.children if self.v.nodes[i][1].get("key") == "reports"), None
+        )
+        if not reports:
+            return self.container(el)
+        return tag("div", "col test-output", render(self, reports, el.children))
+
+    # Explicit dispatch keeps guest-provided kinds away from Python attributes.
+    primitives = dict.fromkeys(
+        ("row", "col", "buttons", "scroll", "icon"), container
+    ) | {
+        "section": section,
+        "card": card,
+        "item": item,
+        "button": button,
+        "tabs": choices,
+        "segmented": choices,
+        "breadcrumb": choices,
+        "stats": stats,
+        "kv": facts,
+        "empty": empty,
+        "log": raw,
+        "ansi": raw,
+        "pre": raw,
+        "md": lambda self, e: tag("article", "article", article(e.props, self.action)),
+        "text": lambda self, e: self.container(e, self.spans(e.props)),
+        "badge": lambda self, e: self.container(
+            e, text(e.props), extra=token(e.props.get("tone"))
+        ),
+        "progress": lambda self, e: self.container(
+            e, tag("span", "muted", text(e.props.get("text"))) + bar(e.props)
+        ),
+        "meter": lambda self, e: bar(e.props),
+        "code": lambda self, e: code(e.props),
+        "table": table,
+    }
+    # Elide roles compose the same primitives, independent of the active command.
+    roles = {
+        "help-search": search,
+        "info-member": member,
+        "run-output": output,
+        "project-runs": picker,
+        "test-diagnostics": diagnostics,
+        "test-layout": results,
+        "test-list": lambda self, e: self.container(
+            e,
+            children=[
+                i for i in e.children if self.v.nodes[i][1].get("key") != "about"
+            ],
+        ),
+        "test-duration": lambda self, e: tag(
+            "div",
+            "test-facts muted",
+            " · ".join(self.spans(i["v"]) for i in e.props["items"]),
+        ),
+        "request-detail": lambda self, e: (
+            "" if e.props.get("head") == "No request selected" else self.card(e)
+        ),
+    }
+
+    def node(self, key):
+        el = Element(self.v, key)
+        if el.props.get("hidden"):
+            return ""
+        render = self.roles.get(el.role) or self.primitives.get(
+            el.kind, Report.fallback
+        )
+        return render(self, el)
 
     def html(self):
         self.focus_id = None

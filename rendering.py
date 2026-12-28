@@ -320,22 +320,74 @@ def button_label(p, icons=True):
     return title, "+".join(p.get("keys", [])).replace("shift+", "⇧").upper()
 
 
+class Element:
+    """Resolve TSP semantics once, independent of the paint target."""
+
+    def __init__(self, view, key):
+        self.key = key
+        self.kind, self.props = view.nodes.get(key, ("root", {}))
+        self.role = self.props.get("role", "")
+        self.children = list(view.children.get(key, ()))
+        self.split = self.role in ("test-layout", "coverage-layout")
+
+    @property
+    def table(self):
+        return (
+            self.kind == "table"
+            and self.props.get("cols")
+            and all(
+                isinstance(r.get("cells"), dict) and "id" in r
+                for r in self.props.get("rows", ())
+            )
+        )
+
+    def columns(self, width=None):
+        columns = list(self.props["cols"])
+        if (
+            self.role == "coverage-files"
+            and (width is None or width >= 36)
+            and not any(c["id"] == "lines" for c in columns)
+        ):
+            columns.insert(1, dict(id="lines", head="Lines", align="end", priority=6))
+        return columns
+
+    def section(self, view):
+        """Return the heading, toggle event and visible content keys."""
+        head = self.props.get("head")
+        inline = isinstance(head, list)
+        if not inline and head not in self.children:
+            return None, None, self.children
+        toggle = (
+            {"section": self.key} if inline or self.props.get("collapsible") else None
+        )
+        keys = [key for key in self.children if key != head]
+        return head, toggle, [] if toggle and view.collapsed(self.key) else keys
+
+    def choices(self):
+        active = self.props.get("active", self.props.get("selected"))
+        previous = None
+        for item in self.props.get("items", ()):
+            if self.kind == "breadcrumb" and previous == label(item):
+                continue
+            previous = label(item)
+            yield (
+                item,
+                dict(ev="select", id=self.key, item=item["id"]),
+                item["id"] == active,
+            )
+
+
 class Layout:
     def __init__(self, view, height):
         self.v = view
         self.height = height
 
-    def table(self, k, p, w):
+    def table(self, el, w):
+        k, p = el.key, el.props
         rows = p.get("rows", [])
-        cols = list(p["cols"])
+        cols = el.columns(w)
         if not rows:
             return [[Span(label(p.get("empty")), "muted")]]
-        if (
-            p.get("role") == "coverage-files"
-            and not any(c["id"] == "lines" for c in cols)
-            and w >= 36
-        ):
-            cols.insert(1, dict(id="lines", head="Lines", align="end", priority=6))
 
         def value(r, c):
             return r["cells"].get(c["id"], {})
@@ -394,73 +446,39 @@ class Layout:
         return out
 
     def build(self, k, w):
-        kind, p = self.v.nodes.get(k, ("root", {}))
+        el = Element(self.v, k)
+        kind, p = el.kind, el.props
         if p.get("hidden"):
             return []
-        children = sorted(
-            self.v.children.get(k, []), key=lambda a: a.endswith(".navpane")
-        )
-        role = p.get("role", "")
-        if (
-            kind == "table"
-            and p.get("cols")
-            and all(
-                isinstance(r.get("cells"), dict) and "id" in r
-                for r in p.get("rows", [])
-            )
-        ):
-            return self.table(k, p, w)
-        if kind == "section" and isinstance(p.get("head"), list):
-            closed = self.v.collapsed(k)
-            line = [
-                Span(
-                    ("› " if closed else "⌄ ") + label(p["head"]),
-                    "strong",
-                    event={"section": k},
-                    key=k,
-                )
-            ]
-            return [line] + (
-                [] if closed else [row for j in children for row in self.build(j, w)]
-            )
+        children = sorted(el.children, key=lambda a: a.endswith(".navpane"))
+        if el.table:
+            return self.table(el, w)
         if kind == "breadcrumb":
             return list(
                 pack(
                     [
-                        [
-                            Span(
-                                label(i),
-                                "path",
-                                event=dict(ev="select", id=k, item=i["id"]),
-                                key=k,
-                            )
-                        ]
-                        for i in p["items"]
+                        [Span(label(item), "path", event=event, key=k)]
+                        for item, event, _ in el.choices()
                     ],
                     w,
                 )
             )
-        if kind == "section" and p.get("head") in children:
-            head = p["head"]
-            children.remove(head)
-            lines = self.build(head, w - 2)
-            if p.get("collapsible"):
-                collapsed = self.v.collapsed(k)
-                lines = [
-                    [
-                        Span(
-                            "› " if collapsed else "⌄ ",
-                            "accent",
-                            event={"section": k},
-                            key=k,
-                        ),
-                        *line,
-                    ]
-                    for line in lines
-                ]
-                if collapsed:
-                    return lines
-            return lines + [line for child in children for line in self.build(child, w)]
+        if kind == "section":
+            head, toggle, keys = el.section(self.v)
+            inline = isinstance(head, list)
+            lines = (
+                [[Span(label(head), "strong", event=toggle, key=k)]]
+                if inline
+                else self.build(head, w - 2)
+                if head
+                else []
+            )
+            if toggle:
+                prefix = Span(
+                    "› " if self.v.collapsed(k) else "⌄ ", "accent", event=toggle, key=k
+                )
+                lines = [[prefix, *line] for line in lines]
+            return lines + [line for child in keys for line in self.build(child, w)]
         if kind == "code":
             return list(source_rows(k, p, w))
         if kind == "stats" and p.get("items") and self.height >= 30:
@@ -479,10 +497,8 @@ class Layout:
                 return rows if any(i.get("sub") for i in items) else rows[:2]
         if kind in ("stats", "kv", "tabs", "segmented"):
             groups = []
-            for item in p.get("items", []):
-                if kind in ("tabs", "segmented"):
-                    active = item["id"] == p.get("active", p.get("selected"))
-                    ev = dict(ev="select", id=k, item=item["id"])
+            if kind in ("tabs", "segmented"):
+                for item, ev, active in el.choices():
                     groups.append(
                         [
                             Span(
@@ -494,7 +510,8 @@ class Layout:
                             )
                         ]
                     )
-                else:
+            else:
+                for item in p.get("items", []):
                     groups.append(
                         [
                             Span(
@@ -580,14 +597,12 @@ class Layout:
                 line = [replace(s, event={"href": p["href"]}, fg="path") for s in line]
             return list(wrap([replace(s, key=k) for s in line], w))
         if (
-            (kind == "row" or role in ("test-layout", "coverage-layout"))
+            (kind == "row" or el.split)
             and len(children) == 2
             and all(self.v.nodes[a][0] in ("col", "card") for a in children)
-            and w >= (97 if role in ("test-layout", "coverage-layout") else 76)
+            and w >= (97 if el.split else 76)
         ):
-            left = int(
-                w * (0.48 if role in ("test-layout", "coverage-layout") else 0.4)
-            )
+            left = int(w * (0.48 if el.split else 0.4))
             a, b = children
             return [
                 pad(x, left) + [Span("   ")] + y
@@ -596,12 +611,12 @@ class Layout:
                 )
             ]
         if kind == "card" and w >= 32 and self.height >= 28:
-            lines = self.contents(k, w - 4, kind, p, children, role)
+            lines = self.contents(k, w - 4, kind, p, children, el.split)
 
             return [[Span(" ")] + line for line in lines]
-        return self.contents(k, w, kind, p, children, role)
+        return self.contents(k, w, kind, p, children, el.split)
 
-    def contents(self, k, w, kind, p, children, role):
+    def contents(self, k, w, kind, p, children, split):
         out = []
         if kind == "card":
             head = [Span(" " + label(p.get("head")) + " ", "title", "panel", key=k)]
@@ -637,7 +652,7 @@ class Layout:
                     p.get("gap") == "lg"
                     or self.height >= 32
                     and (kind == "card" or p.get("gap") == "md" and kind == "col")
-                    or role in ("test-layout", "coverage-layout")
+                    or split
                     or k == "main"
                     and len(blocks) > 1
                 )
