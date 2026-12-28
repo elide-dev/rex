@@ -113,8 +113,8 @@ class ReportTests(unittest.TestCase):
         size = (24, 80, 1280, 768)
         calls = []
 
-        def capture(top, height):
-            calls.append((top, height))
+        def capture(bounds):
+            calls.append((bounds.top, bounds.bottom - bounds.top))
             return str(len(calls)).encode()
 
         frame = grid.paint(size, 2, None, capture)
@@ -122,11 +122,11 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(frame.count(b"?2026h"), 1)
         self.assertEqual(frame.count(b"?2026l"), 1)
         self.assertEqual(grid.paint(size, 2, [], capture), b"")
-        frame = grid.paint(size, 2, [(158, 161)], capture)
+        frame = grid.paint(size, 2, [(0, 158, 12, 161)], capture)
         self.assertEqual(calls[3:], [(0, 320), (320, 320)])
         self.assertEqual(frame.count(b"a=T"), 2)
         self.assertEqual(frame.count(b"d=I"), 2)
-        self.assertFalse(grid.paint(size, 2, [(0, 20)], lambda *_: b"4"))
+        self.assertFalse(grid.paint(size, 2, [(0, 0, 10, 20)], lambda *_: b"4"))
         frame = grid.paint((21, 80, 1280, 673), 2, None, capture)
         self.assertEqual(calls[-1], (0, 673))
         self.assertEqual(frame.count(b"d=I"), 3)
@@ -164,10 +164,57 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(shot.call_count, 1)
             self.assertIn("Restart", original.inner_text())
             self.assertTrue(g.page.locator(".button[data-hover]").count())
-            assembled = b"".join(rgba(data) for _, data in g.grid.bands.values())
+            assembled = b"".join(rgba(data) for _, _, data in g.grid.images.values())
             self.assertTrue(
-                assembled == rgba(g.snapshot(0, 756)),
+                assembled == rgba(g.snapshot((0, 0, 616, 756))),
                 "partial repaint differs from full frame",
+            )
+
+    @unittest.skipUnless(
+        os.getenv("ELIDE_REX_TEST_GRAPHICS"), "optional Chromium renderer"
+    )
+    def test_scrolling_preserves_adjacent_pixels(self):
+        import png
+
+        class Split:
+            events = []
+
+            def html(self):
+                return (
+                    """<main style="display:grid; grid-template-columns: 30% 1fr">
+                <div>Stationary sidebar</div>
+                <div class="scroll" style="height:260px;overflow:auto">"""
+                    + "<br>".join(f"Row {i}" for i in range(80))
+                    + "</div></main>"
+                )
+
+        g = Graphics()
+        self.addCleanup(g.close)
+        with patch("graphics.pixels", return_value=(896, 728)):
+            g.render(Split(), 26, 64)
+            g.pointer = [320, 100]
+            g.scroll = 48
+            frame = g.render(Split(), 26, 64)
+            self.assertEqual(frame.count(b"a=T"), 1)
+            self.assertGreater(
+                g.page.evaluate("document.querySelector('.scroll').scrollTop"), 0
+            )
+            assembled = bytearray(896 * 728 * 4)
+            for tile, _, data in g.grid.images.values():
+                w, h, rows, _ = png.Reader(bytes=base64.b64decode(data)).asRGBA8()
+                self.assertEqual(
+                    (w, h),
+                    ((tile.right - tile.left) * 14, (tile.bottom - tile.top) * 28),
+                )
+                for index, row in enumerate(rows):
+                    start = ((tile.top * 28 + index) * 896 + tile.left * 14) * 4
+                    assembled[start : start + 4 * w] = bytes(row)
+            full = g.snapshot((0, 0, 896, 728))
+            reference = b"".join(
+                bytes(r) for r in png.Reader(bytes=base64.b64decode(full)).asRGBA8()[2]
+            )
+            self.assertTrue(
+                assembled == reference, "seam or stale pixels after scrolling"
             )
 
     @unittest.skipUnless(
@@ -232,16 +279,16 @@ class ReportTests(unittest.TestCase):
                     frame = g.draw(v, h, w)
                     self.assertFalse(g.draw(v, h, w))
                 height = 0
-                for top, (_, encoded) in g.grid.bands.items():
+                for tile, _, encoded in g.grid.images.values():
                     data = base64.b64decode(encoded)
                     width, rows = struct.unpack(">II", data[16:24])
                     self.assertEqual(width, w * 14)
-                    self.assertEqual(top * 28, height)
+                    self.assertEqual(tile.top * 28, height)
                     height += rows
                 self.assertEqual(height, h * 28)
                 self.assertIn(b"a=T", frame)
                 _, _, rows, _ = png.Reader(
-                    bytes=base64.b64decode(g.grid.bands[0][1])
+                    bytes=base64.b64decode(g.grid.images[0][2])
                 ).asRGBA8()
                 self.assertEqual(next(iter(rows))[3], 0)
                 self.assertFalse(g.page.locator("img").count())

@@ -3,6 +3,8 @@
 import base64
 import fcntl
 import importlib.util
+from math import ceil
+from typing import NamedTuple
 import struct
 import termios
 import os
@@ -55,52 +57,101 @@ def stylesheet():
     )
 
 
-def placement(encoded, cols, rows, ident, top):
+def placement(encoded, cols, rows, ident, top, left=0):
     """A Kitty placement in terminal cells, with an exact backing-pixel PNG."""
-    yield f"\033[{top + 1};1H".encode()
+    yield f"\033[{top + 1};{left + 1}H".encode()
     for i in range(0, len(encoded), 4096):
         cmd = f"a=T,f=100,i={ident},q=2,C=1,c={cols},r={rows}," if not i else ""
         more = int(i + 4096 < len(encoded))
         yield f"\033_G{cmd}m={more};".encode() + encoded[i : i + 4096] + b"\033\\"
 
 
+class Rect(NamedTuple):
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    def overlaps(self, other):
+        x, y, r, b = other
+        return x < self.right and r > self.left and y < self.bottom and b > self.top
+
+
+def tiles(rows, cols, width, height, scale, region):
+    """Carve out the largest scrollport. Keep sidebars and toolbars independent."""
+    if height % rows or width % cols:
+        yield Rect(0, 0, cols, rows)
+        return
+
+    def bands(left, top, right, bottom):
+        if right > left:
+            for row in range(top, bottom, 10):
+                yield Rect(left, row, right, min(row + 10, bottom))
+
+    if not region:
+        yield from bands(0, 0, cols, rows)
+        return
+    x, y, r, b = region
+    dx, dy = width / cols / scale, height / rows / scale
+    left, top = max(0, int(x / dx)), max(0, int(y / dy))
+    right, bottom = min(cols, ceil(r / dx)), min(rows, ceil(b / dy))
+    # Merge narrow gutters to avoid tiny edge placements.
+    if left < 6:
+        left = 0
+    if cols - right < 6:
+        right = cols
+    if left >= right or top >= bottom or right - left == cols:
+        yield from bands(0, 0, cols, rows)
+        return
+    yield from bands(0, 0, cols, top)
+    yield from bands(0, top, left, bottom)
+    yield Rect(left, top, right, bottom)
+    yield from bands(right, top, cols, bottom)
+    yield from bands(0, bottom, cols, rows)
+
+
 class ImageGrid:
-    """Retain unchanged bands and swap changed placements in a single frame."""
+    """Retain unchanged tiles and swap changed placements in a single frame."""
 
     def __init__(self):
-        self.bands = {}
+        self.images = {}
         self.geometry = None
+        self.region = None
 
     def paint(self, geometry, scale, dirty, capture):
-        h, w, x, y = geometry
-        resized = self.geometry != geometry
-        # Only split along whole pixel boundaries, even on fractional displays.
-        stride = 10 if y % h == 0 else h
+        rows, cols, width, height = geometry
         current = {}
         chunks = []
-        for top in range(0, h, stride):
-            end = min(top + stride, h)
-            a, b = top * y // h, end * y // h
-            old = self.bands.get(top)
-            if (
-                not resized
-                and dirty is not None
-                and not any(low * scale < b and high * scale > a for low, high in dirty)
-            ):
-                current[top] = old
+        damage = (
+            None
+            if dirty is None
+            else [tuple(v * scale for v in rect) for rect in dirty]
+        )
+        for index, tile in enumerate(tiles(*geometry, scale, self.region)):
+            left, top, right, bottom = tile
+            bounds = Rect(
+                left * width // cols,
+                top * height // rows,
+                right * width // cols,
+                bottom * height // rows,
+            )
+            old = self.images.get(index)
+            same = old and old[0] == tile and self.geometry == geometry
+            if same and damage is not None and not any(map(bounds.overlaps, damage)):
+                current[index] = old
                 continue
-            png = capture(a, b - a)
-            if not resized and old[1] == png:
-                current[top] = old
+            png = capture(bounds)
+            if same and old[2] == png:
+                current[index] = old
                 continue
-            base = 2 * top + 1
-            ident = base + int(bool(old and old[0] == base))
-            current[top] = ident, png
-            chunks.extend(placement(png, w, end - top, ident, top))
-        for top, (ident, _) in self.bands.items():
-            if top not in current or current[top][0] != ident:
+            base = 2 * index + 1
+            ident = base + int(bool(old and old[1] == base))
+            current[index] = tile, ident, png
+            chunks.extend(placement(png, right - left, bottom - top, ident, top, left))
+        for index, (_, ident, _) in self.images.items():
+            if index not in current or current[index][1] != ident:
                 chunks.append(f"\033_Ga=d,d=I,i={ident},q=2;\033\\".encode())
-        self.bands, self.geometry = current, geometry
+        self.images, self.geometry = current, geometry
         if not chunks:
             return b""
         return b"".join([b"\033[?2026h", *chunks, b"\033[H\033[?2026l"])
@@ -198,19 +249,20 @@ class Graphics:
                 )
             )
 
-        self.invalidate(
-            self.page.evaluate(
-                "args => viewport.update(args)",
-                [
-                    content if state != self.last else None,
-                    focus,
-                    self.scroll,
-                    self.pointer,
-                    self.doc_scroll,
-                    reset,
-                ],
-            )
+        ranges, region = self.page.evaluate(
+            "args => viewport.update(args)",
+            [
+                content if state != self.last else None,
+                focus,
+                self.scroll,
+                self.pointer,
+                self.doc_scroll,
+                reset,
+            ],
         )
+        if ranges is None:
+            self.grid.region = region
+        self.invalidate(ranges)
         self.scroll = 0
         self.doc_scroll = []
         self.pointer = None
@@ -229,17 +281,18 @@ class Graphics:
         self.dirty = []
         return result
 
-    def snapshot(self, top, height):
+    def snapshot(self, bounds):
+        left, top, right, bottom = bounds
         return self.cdp.send(
             "Page.captureScreenshot",
             dict(
                 format="png",
                 optimizeForSpeed=True,
                 clip=dict(
-                    x=0,
+                    x=left / self.scale,
                     y=top / self.scale,
-                    width=self.last[3] / self.scale,
-                    height=height / self.scale,
+                    width=(right - left) / self.scale,
+                    height=(bottom - top) / self.scale,
                     scale=self.scale,
                 ),
             ),

@@ -131,7 +131,9 @@ async () => {
   // Return CSS-pixel ranges. null means the layout itself may have changed.
   function damage(el) {
     return Array.from(el?.getClientRects() || [], (r) => [
+      r.left - 1,
       r.top - 1,
+      r.right + 1,
       r.bottom + 1,
     ]);
   }
@@ -204,7 +206,21 @@ async () => {
         : doc;
       if (!scroll(region, delta)) scroll(find("main"), delta);
     }
-    return changes;
+    // The viewport owns scroll geometry. No report-specific placement rules.
+    const region =
+      changes === null
+        ? all(".scroll")
+            .filter(
+              (el) =>
+                el.scrollHeight > el.clientHeight &&
+                el.clientHeight >= innerHeight / 3,
+            )
+            .sort(
+              (a, b) =>
+                b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight,
+            )[0]
+        : null;
+    return [changes, damage(region)[0] || null];
   }
   globalThis.viewport = { update, hover };
 };
