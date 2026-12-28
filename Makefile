@@ -10,12 +10,14 @@ devices:
 ifeq ($(shell uname -sm),Darwin arm64)
 	bun scripts/build-ios.ts
 endif
-.PHONY: graphics test-graphics
+.PHONY: graphics test-graphics bench-graphics
 graphics:
 	npm install --prefix .dev/graphics/fonts --ignore-scripts --no-audit --no-fund @fontsource-variable/geist@5.3.1 @fontsource-variable/google-sans-flex@5.3.5 @fontsource-variable/inter@5.3.2 @fontsource-variable/jetbrains-mono@5.3.1
 	python3 -m venv .dev/graphics
 	.dev/graphics/bin/python3 -m pip install playwright==1.66.0 pygments==2.19.2 markdown-it-py==4.0.0 pypng==0.20220715.0 websockets==17.0
 	.dev/graphics/bin/python3 -m playwright install --only-shell chromium
+bench-graphics:
+	PYTHONPATH=. .dev/graphics/bin/python3 scripts/bench_graphics.py
 test-graphics:
 	ELIDE_REX_TEST_GRAPHICS=1 .dev/graphics/bin/python3 -m unittest discover -s tests -p 'test_graphics.py'
 test-public:

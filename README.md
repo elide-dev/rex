@@ -32,6 +32,8 @@ The wrapper asks the runtime for a screen view over its private PTY. It reads th
 
 Run `make graphics` once with npm and Python 3.11+ available. Use the absolute path to this checkout's `elide-rex` in a Rex pane. The packaged launcher continues to use the terminal layout. The optional local Chromium renderer uses the pane's reported pixel dimensions and light or dark appearance. Set `ELIDE_REX_GRAPHICS=0` for terminal cells or override appearance with `ELIDE_REX_THEME=light` or `dark`. Run `make test-graphics` for the browser tests.
 
+Run `make bench-graphics` to time hover, keyboard focus, text updates and scrolling at two Retina pane sizes. Each measurement includes 60 changed frames after warmup, through PNG encoding and Kitty command generation. To include terminal writes, run `PYTHONPATH=. .dev/graphics/bin/python3 scripts/bench_graphics.py --tty-log timings.txt` in a dedicated Rex pane. The benchmark uses fixed geometry and briefly occupies the alternate screen. Neither mode measures presentation on the physical display.
+
 - **Help** supports topic search with /, clickable sections and Markdown tables. Use j/k or Space to scroll.
 - **Project info** opens member projects and previews files. **Resolved manifest** runs `elide project export --format=json` in the selected root. **Build tasks** opens Elide's task view.
 - **Tests** shows results, expandable failure details and run activity. Press c to run with coverage. Hover or select a file on the map, or switch to the file list. Output links preview the active run's TAP, runner log and coverage JSON up to 2 MiB each.
