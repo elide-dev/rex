@@ -10,9 +10,8 @@ import select
 import signal
 import subprocess
 import termios
-import textwrap
 import tty
-import unicodedata
+from rendering import Layout, Span, clean, label, paint, width as cells_used
 
 PREFIX = b"\x1b_tsp;"
 END = b"\x1b\\"
@@ -70,33 +69,6 @@ def packets(buffer):
         verb, _, body = bytes(buffer[len(PREFIX) : stop]).partition(b";")
         del buffer[: stop + 2]
         yield verb, body
-
-
-def label(value):
-    if isinstance(value, list):
-        return "".join(map(label, value))
-    if isinstance(value, dict):
-        return next(
-            (
-                label(value[k])
-                for k in ("t", "spans", "text", "label", "value", "title", "name")
-                if k in value
-            ),
-            "",
-        )
-    return "" if value is None else str(value)
-
-
-def clean(text):
-    return re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", " ", text)
-
-
-def clipped(text, cols):
-    for i, ch in enumerate(text):
-        cols -= 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-        if cols < 0:
-            return text[:i]
-    return text
 
 
 def chart_rows(key, props, width):
@@ -271,7 +243,7 @@ class View:
                 self.apply(op)
             return packet(b"e", ev="ack", sf=msg["sf"], s=msg["s"])
 
-    def rows(self, key, depth=0):
+    def rows(self, key, depth=0, descend=True):
         kind, p = self.nodes.get(key, ("root", {}))
         if p.get("hidden"):
             return
@@ -371,6 +343,8 @@ class View:
                     )
                 elif row:
                     yield key, row, None
+        if not descend:
+            return
         children = self.children.get(key, [])
         # Help includes a long topic index. Show the requested article first.
         for child in sorted(children, key=lambda k: k.endswith(".navpane")):
@@ -382,54 +356,79 @@ class View:
 
     def render(self, height, width):
         self.width = width
-        size = max(1, height - 2)
-        cols = max(1, width - 3)
+        w = max(2, width - 2)
+        layout = Layout(self, height)
         selected = (
             self.lines[self.cursor][1]
             if self.cursor is not None and self.cursor < len(self.lines)
             else None
         )
+        body = []
+        dock = []
+        for child in sorted(
+            self.children.get(self.sf, []), key=lambda k: k.endswith(".navpane")
+        ):
+            (dock if child == "dock" else body).extend(layout.build(child, w))
+        if len(dock) > height // 4:
+            body += dock
+            dock = []
+        self.size = size = max(1, height - 2 - len(dock))
         self.lines = []
-        for key, text, event in self.rows(self.sf):
-            if key == getattr(self, "target", None):
-                self.offset = len(self.lines)
+        self.positions = []
+        for y, line in enumerate(body + dock):
+            if getattr(self, "target", None) and any(
+                s.key == self.target for s in line
+            ):
+                self.offset = y
                 self.target = None
-            for line in clean(text).splitlines():
-                for part in textwrap.wrap(line, cols, replace_whitespace=False) or [""]:
-                    self.lines.append((clipped(part, cols), event))
-                    event = None
+            events = [s.event for s in line if s.event]
+            for ev in events or [None]:
+                if ev and self.lines and self.lines[-1][1] == ev:
+                    continue
+                self.lines.append(("".join(s.text for s in line).rstrip(), ev))
+                self.positions.append(y)
         self.cursor = next(
             (i for i, (_, ev) in enumerate(self.lines) if selected and ev == selected),
             None,
         )
-        if (
-            self.follow_editor
-            and self.cursor is None
-            and any(
-                kind == "editor" and props.get("sendable") and not props.get("hidden")
-                for kind, props in self.nodes.values()
-            )
+        if self.cursor is not None:
+            y = self.positions[self.cursor]
+            if y < len(body) and not self.offset <= y < self.offset + size:
+                self.offset = y
+        elif self.follow_editor and any(
+            kind == "editor" and props.get("sendable") and not props.get("hidden")
+            for kind, props in self.nodes.values()
         ):
-            self.offset = len(self.lines) - size
-        self.offset = max(0, min(self.offset, len(self.lines) - size))
-        header = f" Elide   /   {clean(self.title)}   ·   {self.offset + 1}/{len(self.lines)}"
-        result = ["\033[H\033[2J\033[1;36m" + clipped(header, width - 1) + "\033[0m"]
-        for i, (line, event) in enumerate(
-            self.lines[self.offset : self.offset + size], self.offset
-        ):
-            prefix = "› " if i == self.cursor else "· " if event else "  "
-            result.append(
-                ("\033[7m" if i == self.cursor else "") + prefix + line + "\033[0m"
+            self.offset = len(body) - size
+        self.offset = max(0, min(self.offset, len(body) - size))
+        header = [
+            Span(" Elide ", "dark", "focus"),
+            Span("  " + self.title, "title", "panel"),
+        ]
+        if len(body) > size:
+            count = f" {self.offset + 1}–{self.offset + size} / {len(body)} "
+            header.extend(
+                [
+                    Span(" " * (width - cells_used(header) - len(count)), bg="panel"),
+                    Span(count, "muted", "panel"),
+                ]
             )
-        footer = (
-            self.notice
-            or " ^N/P choose   Enter activate   ^O source   PgUp/Dn scroll   ^] quit"
+        header.append(Span(" " * (width - cells_used(header)), bg="panel"))
+        visible = body[self.offset : self.offset + size]
+        visible += [[]] * (size - len(visible))
+        footer = self.notice or (
+            " ^N/P choose   Enter activate   ^O source   PgUp/Dn scroll   ^] quit"
+            if width >= 68
+            else " ^N/P focus  ↵ act  ^O source  ^] quit"
         )
-        return (
-            "\r\n".join(result)
-            + f"\033[{height};1H\033[2m"
-            + clipped(footer, width - 1)
-            + "\033[0m"
+        rows = (
+            [header]
+            + [[Span(" ")] + line for line in visible + dock]
+            + [[Span(footer.ljust(width), "muted", "panel")]]
+        )
+        return "".join(
+            f"\033[{i};1H" + paint(row, width, selected)
+            for i, row in enumerate(rows, 1)
         ).encode()
 
     def input(self, data, height, follow=None):
@@ -462,17 +461,24 @@ class View:
             return b""
         if data in (b"\033[5~", b"\033[6~"):
             self.follow_editor = False
-            self.offset += (height - 2) * (1 if data == b"\033[6~" else -1)
+            self.offset += self.size * (1 if data == b"\033[6~" else -1)
             self.cursor = None
         elif data in (b"\x0e", b"\x10"):
             step = 1 if data == b"\x0e" else -1
-            start = self.cursor if self.cursor is not None else self.offset - step
+            start = (
+                self.cursor
+                if self.cursor is not None
+                else next(
+                    (i for i, y in enumerate(self.positions) if y >= self.offset), 0
+                )
+                - step
+            )
             for n in range(len(self.lines)):
                 i = (start + step * (n + 1)) % len(self.lines)
                 if self.lines[i][1]:
                     self.cursor = i
-                    if not self.offset <= i < self.offset + height - 2:
-                        self.offset = i
+                    if not self.offset <= self.positions[i] < self.offset + self.size:
+                        self.offset = self.positions[i]
                     break
         elif (
             data == b"\r" and self.cursor is not None and self.cursor < len(self.lines)
@@ -515,6 +521,7 @@ def run(command, follow=None):
     buf = bytearray()
     active = probing = False
     dimensions = None
+    previous = []
     try:
         tty.setraw(0)
         while True:
@@ -523,6 +530,7 @@ def run(command, follow=None):
             dirty = dimensions != current
             if dirty:
                 dimensions = current
+                previous = []
                 termios.tcsetwinsize(fd, current)
                 if active:
                     write(
@@ -563,6 +571,7 @@ def run(command, follow=None):
                         write(fd, reply)
                     if view.sf and not active:
                         active = True
+                        previous = []
                         write(1, b"\033[?1049h\033[?25l")
                     dirty |= verb == b"f"
             if 0 in ready:
@@ -573,7 +582,15 @@ def run(command, follow=None):
                 write(fd, view.input(data, height, follow) if active else data)
                 dirty = True
             if active and dirty:
-                write(1, view.render(height, width))
+                rows = re.split(rb"(?=\x1b\[\d+;1H)", view.render(height, width))
+                changes = b"".join(
+                    row
+                    for i, row in enumerate(rows)
+                    if i >= len(previous) or row != previous[i]
+                )
+                if changes:
+                    write(1, b"\033[?2026h" + changes + b"\033[?2026l")
+                previous = rows
     finally:
         termios.tcsetattr(0, termios.TCSADRAIN, old)
         if active:

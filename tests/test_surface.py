@@ -159,3 +159,40 @@ class SurfaceTests(unittest.TestCase):
                         proc.kill()
                     os.close(slave)
                     os.close(master)
+
+
+class LayoutTests(unittest.TestCase):
+    def test_wrapped_controls_reorder(self):
+        view = View()
+        view.sf = "s"
+        view.add(
+            dict(
+                k="row",
+                id="tools",
+                c=[
+                    dict(k="button", id=k, p=dict(text=k))
+                    for k in ("One", "Two", "Three")
+                ],
+            ),
+            "s",
+            None,
+        )
+        view.render(10, 60)
+        self.assertEqual(view.positions, [0, 0, 0])
+        view.input(b"\x0e", 10)
+        view.input(b"\x0e", 10)
+        view.apply(["move", "Three", "tools", "One"])
+        view.render(10, 10)
+        self.assertEqual(view.positions, [0, 1, 2])
+        self.assertIn(b'"id":"Two"', view.input(b"\r", 10))
+
+    def test_safe_cells(self):
+        from rendering import clipped, cells
+
+        self.assertEqual(clipped("é中👩‍💻x", 5), "é中👩‍💻")
+        self.assertEqual(cells("é中👩‍💻"), 5)
+        v = View()
+        v.sf = "s"
+        v.add(dict(k="text", id="a", p=dict(text="\033[2Jbad\x9d")), "s", None)
+        self.assertNotIn(b"\033[2J", v.render(6, 30))
+        self.assertNotIn(b"\033", v.scrollback())
