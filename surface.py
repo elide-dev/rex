@@ -1,6 +1,7 @@
 """Render Elide's structured PTY output in a Rex terminal block."""
 
 import errno
+import importlib.util
 import json
 import math
 import os
@@ -448,22 +449,20 @@ class View:
             for i, row in enumerate(rows, 1)
         ).encode()
 
+    def activate(self, event, follow):
+        self.cursor = None
+        self.notice = ""
+        if "href" not in event:
+            return packet(b"e", sf=self.sf, **event)
+        if follow:
+            try:
+                follow(event["href"])
+            except (SystemExit, ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                self.notice = clean(str(exc)).replace("\n", " ")
+        return b""
+
     def input(self, data, height, follow=None):
         self.notice = ""
-
-        def open_link(url):
-            if follow:
-                try:
-                    follow(url)
-                except (
-                    SystemExit,
-                    ValueError,
-                    OSError,
-                    subprocess.TimeoutExpired,
-                ) as exc:
-                    self.notice = clean(str(exc)).replace("\n", " ")
-            return b""
-
         if data == b"\x0f":
             links = [
                 ev["href"]
@@ -471,8 +470,13 @@ class View:
                 if ev and ev.get("href", "").startswith("elide://source?")
             ]
             if links:
-                return open_link(
-                    next((link for link in links if "&col=" in link), links[0])
+                return self.activate(
+                    {
+                        "href": next(
+                            (link for link in links if "&col=" in link), links[0]
+                        )
+                    },
+                    follow,
                 )
             self.notice = "No source link in this view"
             return b""
@@ -502,10 +506,8 @@ class View:
         ):
             event = self.lines[self.cursor][1]
             self.cursor = None
-            if event and "href" in event:
-                return open_link(event["href"])
             if event:
-                return packet(b"e", sf=self.sf, **event)
+                return self.activate(event, follow)
         else:
             self.cursor = None
             self.follow_editor = True
@@ -537,6 +539,16 @@ def run(command, follow=None):
     view = View()
     buf = bytearray()
     active = probing = False
+    graphics = None
+    mode = os.getenv("ELIDE_REX_GRAPHICS", "auto")
+    want_graphics = command[1:3] in (["tern", "project"], ["tern", "debug"]) and (
+        mode == "1"
+        or (
+            mode == "auto"
+            and os.getenv("REX_BLOCK")
+            and importlib.util.find_spec("playwright") is not None
+        )
+    )
     dimensions = None
     previous = []
     try:
@@ -544,11 +556,15 @@ def run(command, follow=None):
         while True:
             current = termios.tcgetwinsize(0)
             height, width = (max(3, current[0]), max(8, current[1]))
+            if want_graphics:
+                from graphics import pixels
+
+                current = (*current, *pixels(height, width))
             dirty = dimensions != current
             if dirty:
                 dimensions = current
                 previous = []
-                termios.tcsetwinsize(fd, current)
+                termios.tcsetwinsize(fd, current[:2])
                 if active:
                     write(
                         fd,
@@ -576,6 +592,10 @@ def run(command, follow=None):
                     if verb == b"x" and active:
                         close = json.loads(body)
                         if close.get("id") == view.sf:
+                            if graphics:
+                                write(1, b"\033[?1000l\033[?1006l")
+                                graphics.close()
+                                graphics = None
                             write(1, b"\033[0m\033[?25h\033[?1049l")
                             if view.flow and close.get("keep"):
                                 write(1, view.scrollback())
@@ -596,10 +616,32 @@ def run(command, follow=None):
                 if not data or data == b"\x1d":
                     os.killpg(pid, signal.SIGHUP)
                     break
-                write(fd, view.input(data, height, follow) if active else data)
+                if graphics:
+                    data = graphics.input(view, data, height, follow)
+                elif active:
+                    data = view.input(data, height, follow)
+                write(fd, data)
                 dirty = True
             if active and dirty:
-                rows = re.split(rb"(?=\x1b\[\d+;1H)", view.render(height, width))
+                frame = view.render(height, width)
+                if want_graphics and view.nodes:
+                    try:
+                        if not graphics:
+                            from graphics import Graphics
+
+                            graphics = Graphics()
+                            write(1, b"\033[?1000h\033[?1006h")
+                        write(1, graphics.draw(view, height, width))
+                        continue
+                    except Exception as exc:
+                        want_graphics = False
+                        if graphics:
+                            graphics.close()
+                        graphics = None
+                        write(1, b"\033[?1000l\033[?1006l\033_Ga=d,d=A,q=2;\033\\")
+                        view.notice = clean(str(exc))[:width]
+                        frame = view.render(height, width)
+                rows = re.split(rb"(?=\x1b\[\d+;1H)", frame)
                 changes = b"".join(
                     row
                     for i, row in enumerate(rows)
@@ -609,6 +651,9 @@ def run(command, follow=None):
                     write(1, b"\033[?2026h" + changes + b"\033[?2026l")
                 previous = rows
     finally:
+        if graphics:
+            write(1, b"\033[?1000l\033[?1006l")
+            graphics.close()
         termios.tcsetattr(0, termios.TCSADRAIN, old)
         if active:
             write(1, b"\033[0m\033[?25h\033[?1049l")
