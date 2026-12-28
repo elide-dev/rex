@@ -298,6 +298,28 @@ def source_rows(k, p, w):
             yield pad(prefix + [Span(" ", bg=bg, key=k)] + part, w, bg)
 
 
+ICONS = {
+    "open": "↗",
+    "repeat": "↻",
+    "play": "→",
+    "pause": "∥",
+    "stop": "□",
+    "redo": "↷",
+    "arrow-left": "←",
+    "arrow-up": "↑",
+    "arrow-down": "↓",
+    "pin": "⌖",
+}
+
+
+def button_label(p, icons=True):
+    title = label(p.get("text") or p.get("aria") or p.get("title") or p.get("icon"))
+    icon = ICONS.get(p.get("icon"))
+    if icons and icon:
+        title = icon + " " + title
+    return title, "+".join(p.get("keys", [])).replace("shift+", "⇧").upper()
+
+
 class Layout:
     def __init__(self, view, height):
         self.v = view
@@ -341,8 +363,6 @@ class Layout:
             cols.pop(i)
             sizes.pop(i)
         result = []
-        if p.get("role") == "coverage-files" and self.v.graphical:
-            result.append([Span("Files", "accent", event={"file_list": True}, key=k)])
         for r in [None, *rows]:
             selected = r is not None and r["id"] == p.get("selected")
             bg = "base" if r is None else "active" if selected else "base"
@@ -381,31 +401,6 @@ class Layout:
             self.v.children.get(k, []), key=lambda a: a.endswith(".navpane")
         )
         role = p.get("role", "")
-        if self.v.graphical and p.get("key") == "reports":
-            from run_output import choices, artifacts
-
-            options = choices(artifacts(p))
-            if options:
-                return list(
-                    pack(
-                        [
-                            [Span(title, "key", event={"report": name}, key=k)]
-                            for title, name in options
-                        ],
-                        w,
-                    )
-                )
-        if (
-            self.v.graphical
-            and role == "test-diagnostics"
-            and any(self.v.nodes[i][0] == "code" for i in children)
-        ):
-            return [
-                line
-                for i in children
-                if self.v.nodes[i][0] != "code"
-                for line in self.build(i, w)
-            ] + [[Span("Stack trace", "key", event={"stack": True}, key=k)]]
         if (
             kind == "table"
             and p.get("cols")
@@ -557,25 +552,10 @@ class Layout:
                     )
                 )
             _, _, ev = next(self.v.rows(k, descend=False))
-            title = label(
-                p.get("text") or p.get("aria") or p.get("title") or p.get("icon")
-            )
-            keys = "+".join(p.get("keys", [])).replace("shift+", "⇧").upper()
+            title, keys = button_label(p, icons=w >= 48)
             tone = {"primary": "success", "danger": "error"}.get(
                 p.get("variant"), "strong"
             )
-            icon = {
-                "repeat": "↻",
-                "open": "↗",
-                "play": "→",
-                "stop": "□",
-                "pause": "∥",
-                "redo": "↷",
-                "arrow-down": "↓",
-                "arrow-up": "↑",
-            }.get(p.get("icon"))
-            if icon and w >= 48:
-                title = icon + " " + title
             group = [Span(" " + title + " ", tone, "button", ev, k)]
             if keys:
                 group.append(Span(keys + " ", "key", "button", ev, k))

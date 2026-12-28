@@ -128,6 +128,7 @@ class Graphics:
         self.driver.stop()
 
     def draw(self, view, h, w):
+        view.width, view.size = w, h
         self.doc_scroll, view.doc_scroll = view.doc_scroll, []
         return self.render(Report(view), h, w)
 

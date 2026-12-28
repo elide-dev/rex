@@ -74,6 +74,25 @@ class ReportTests(unittest.TestCase):
         self.assertEqual([e["id"] for e in r.events], ["tabs", "tabs", "go", "files"])
         self.assertIn('class="current"', html)
 
+    def test_graphical_focus_follows_visible_actions_without_cell_layout(self):
+        v = sample()
+        v.graphical = True
+        v.size = 40
+        with patch("surface.Layout", side_effect=AssertionError):
+            Report(v).html()
+            for _ in range(3):
+                v.input(b"\x0e", 40)
+            self.assertEqual(v.focused_event["id"], "go")
+            v.nodes["tabs"][1]["hidden"] = True
+            html = Report(v).html()
+            self.assertIn('data-id="0" data-focus', html)
+            self.assertEqual(v.cursor, 0)
+            self.assertIn(b'"id":"go"', v.input(b"\r", 40))
+            v.input(b"\x0e", 40)
+            v.nodes["go"][1]["disabled"] = True
+            self.assertNotIn("data-focus", Report(v).html())
+            self.assertIsNone(v.cursor)
+
     def test_physical_pixels(self):
         with patch(
             "graphics.fcntl.ioctl",

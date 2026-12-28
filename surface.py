@@ -402,7 +402,7 @@ class View:
         lines = [clean(text).replace("\n", "\r\n") for _, text, _ in self.rows(self.sf)]
         return ("\r\n".join(lines) + "\r\n").encode()
 
-    def project_controls(self, body):
+    def sync_project(self):
         from pathlib import Path
 
         title = next(
@@ -429,10 +429,40 @@ class View:
 
         if not self.project_browser or self.project_browser.root != root:
             self.project_browser = ProjectBrowser(root)
-        for name, key in self.project_browser.controls():
-            body.append([Span(name, event={"project": key})])
-        for name, event in self.project_browser.actions(self):
-            body.append([Span(name, event=event)])
+
+    @property
+    def focused_event(self):
+        if self.cursor is not None and self.cursor < len(self.lines):
+            return self.lines[self.cursor][1]
+
+    def bind(self, rows):
+        """Bind keyboard navigation to events emitted by the active renderer."""
+        selected = self.focused_event
+        self.lines = []
+        self.positions = []
+        self.cursor = None
+        seen = set()
+        for y, title, event in rows:
+            if event:
+                ident = json.dumps(event, sort_keys=True)
+                if ident in seen:
+                    continue
+                seen.add(ident)
+                if event == selected:
+                    self.cursor = len(self.lines)
+            self.lines.append((title, event))
+            self.positions.append(y)
+
+    def cell_events(self, rows):
+        for y, line in enumerate(rows):
+            if getattr(self, "target", None) and any(
+                s.key == self.target for s in line
+            ):
+                self.offset = y
+                self.target = None
+            title = "".join(s.text for s in line).rstrip()
+            for event in [s.event for s in line if s.event] or [None]:
+                yield y, title, event
 
     def render(self, height, width):
         self.width = width
@@ -443,11 +473,6 @@ class View:
             for _, p in self.nodes.values()
         )
         layout = Layout(self, height)
-        selected = (
-            self.lines[self.cursor][1]
-            if self.cursor is not None and self.cursor < len(self.lines)
-            else None
-        )
         body = []
         dock = []
         for child in sorted(
@@ -457,31 +482,9 @@ class View:
         if len(dock) > height // 4:
             body += dock
             dock = []
-        if self.graphical:
-            self.project_controls(body)
         self.size = size = max(1, height - 2 - len(dock))
-        self.lines = []
-        self.positions = []
-        seen = set()
-        for y, line in enumerate(body + dock):
-            if getattr(self, "target", None) and any(
-                s.key == self.target for s in line
-            ):
-                self.offset = y
-                self.target = None
-            events = [s.event for s in line if s.event]
-            for ev in events or [None]:
-                if ev:
-                    ident = json.dumps(ev, sort_keys=True)
-                    if ident in seen:
-                        continue
-                    seen.add(ident)
-                self.lines.append(("".join(s.text for s in line).rstrip(), ev))
-                self.positions.append(y)
-        self.cursor = next(
-            (i for i, (_, ev) in enumerate(self.lines) if selected and ev == selected),
-            None,
-        )
+        self.bind(self.cell_events(body + dock))
+        selected = self.focused_event
         if self.cursor is not None:
             y = self.positions[self.cursor]
             if y < len(body) and not self.offset <= y < self.offset + size:
@@ -746,7 +749,6 @@ def run(command, follow=None):
                 dirty = True
             if active and dirty:
                 view.graphical = bool(want_graphics and not view.flow)
-                frame = view.render(height, width)
                 if view.graphical and view.nodes:
                     try:
                         if not graphics:
@@ -766,7 +768,7 @@ def run(command, follow=None):
                             b"\033[?1003l\033[?1006l\033[?2031l\033_Ga=d,d=A,q=2;\033\\",
                         )
                         view.notice = clean(str(exc))[:width]
-                        frame = view.render(height, width)
+                frame = view.render(height, width)
                 rows = re.split(rb"(?=\x1b\[\d+;1H)", frame)
                 changes = b"".join(
                     row

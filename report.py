@@ -3,7 +3,7 @@
 from html import escape
 from functools import lru_cache
 import re
-from rendering import label, clean, syntax
+from rendering import button_label, label, clean, syntax
 
 
 def text(v):
@@ -191,7 +191,7 @@ class Report:
     def __init__(self, view):
         self.v = view
         self.events = []
-        self.focus = view.lines[view.cursor][1] if view.cursor is not None else None
+        self.focus = view.focused_event
 
     def action(self, event):
         if not event:
@@ -201,6 +201,16 @@ class Report:
             f'data-id="{len(self.events) - 1}"'
             + (" data-focus" if event == self.focus else "")
             + (" data-link" if "href" in event else "")
+        )
+
+    def destinations(self, actions):
+        return tag(
+            "span",
+            "source-actions",
+            "".join(
+                tag("span", "destination", text(title), self.action(event))
+                for title, event in actions
+            ),
         )
 
     def spans(self, v):
@@ -540,14 +550,7 @@ class Report:
             cls = "picker"
         elif kind == "button":
             if actions := self.v.source_actions(p):
-                return tag(
-                    "div",
-                    "source-actions",
-                    "".join(
-                        tag("span", "destination", text(title), self.action(event))
-                        for title, event in actions
-                    ),
-                )
+                return self.destinations(actions)
             ev = next(self.v.rows(k, descend=False))[2]
             attr = self.action(ev)
             cls += (
@@ -555,23 +558,10 @@ class Report:
                 + token(p.get("variant"))
                 + (" disabled" if p.get("disabled") else "")
             )
-            icon = {
-                "open": "↗",
-                "repeat": "↻",
-                "play": "→",
-                "pause": "∥",
-                "stop": "□",
-                "redo": "↷",
-                "arrow-left": "←",
-                "arrow-up": "↑",
-                "arrow-down": "↓",
-                "pin": "⌖",
-            }.get(p.get("icon"), "")
-            body = icon + " " + text(p.get("text") or p.get("aria") or p.get("title"))
-            if p.get("keys"):
-                body += tag(
-                    "kbd", "", text("+".join(p["keys"]).replace("shift+", "⇧").upper())
-                )
+            title, keys = button_label(p)
+            body = text(title)
+            if keys:
+                body += tag("kbd", "", text(keys))
         elif kind == "badge":
             cls += " " + token(p.get("tone"))
             body = text(p)
@@ -651,10 +641,20 @@ class Report:
         return tag("div", cls, body + "".join(self.node(i) for i in children), attr)
 
     def html(self):
+        self.v.sync_project()
+        self.events = []
         main = "".join(
             self.node(k) for k in self.v.children.get(self.v.sf, []) if k != "dock"
         )
         if self.v.project_browser:
             main += self.v.project_browser.render(self)
         dock = self.node("dock") if "dock" in self.v.nodes else ""
-        return tag("main", "", main) + tag("footer", "", text(self.v.notice) or dock)
+        html = tag("main", "", main) + tag("footer", "", text(self.v.notice) or dock)
+        if self.v.graphical:
+            # The emitted order handles reordered children and omitted controls.
+            # Guest text is escaped and cannot introduce attributes.
+            self.v.bind(
+                (0, "", self.events[int(i)])
+                for i in re.findall(r' data-id="([0-9]+)"', html)
+            )
+        return html

@@ -156,14 +156,11 @@ class ProjectBrowser:
             if self.file
             else "Choose a file"
         )
-        buttons = "".join(
-            tag("span", "destination", text(t), report.action(ev))
-            for t, ev in self.actions(report.v)
-        )
         heading = tag(
             "div",
             "row between",
-            tag("span", "mono", text(title)) + tag("span", "source-actions", buttons),
+            tag("span", "mono", text(title))
+            + report.destinations(self.actions(report.v)),
         )
         lines = self.body.splitlines()
         snippet = "\n".join(lines[:300])[:32000]
