@@ -69,31 +69,32 @@ def clipped(text, cols):
 
 # Opaque pairs keep Rex's surrounding theme from changing text contrast.
 INK = dict(
-    base="dce5f1",
-    muted="a0b0c7",
+    rule="424651",
+    base="e6ebf3",
+    muted="a1a9b7",
     dim="8295af",
     title="ffffff",
     strong="f5f8ff",
-    accent="80caff",
+    accent="44c7ff",
     key="85d9ff",
     path="80dafa",
-    success="65e2ae",
-    error="ff8897",
-    pending="ffd078",
-    warning="ffd078",
-    violet="c6a5ff",
+    success="49e8a8",
+    error="ff6579",
+    pending="ffb746",
+    warning="ffb746",
+    violet="39c8ff",
     dark="101825",
 )
 PAPER = dict(
-    base="101722",
-    panel="1a2535",
-    button="2b3c54",
-    active="234766",
-    error="472533",
-    pending="453823",
-    success="163b37",
+    base="16181f",
+    panel="1e2028",
+    button="2a2d37",
+    active="1b2c36",
+    error="3e2530",
+    pending="403323",
+    success="183933",
     focus="97dbff",
-    code="141e2c",
+    code="1d2027",
 )
 
 
@@ -220,9 +221,71 @@ def meter(p, w):
             continue
         total += value
         end = min(w, round(total * w))
-        yield Span("━" * (end - pos), part.get("token", "accent"))
+        yield Span(
+            "━" * (end - pos),
+            part.get("token", "accent"),
+        )
         pos = end
     yield Span("─" * (w - pos), "dim")
+
+
+# Lex individual source lines only. The runtime owns line numbers and marks.
+TOKEN = re.compile(
+    r"""(?P<muted>//.*|\#.*)|(?P<success>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)"""
+    r"|(?P<violet>\b(?:import|from|export|function|class|let|var|const|return|if|else|for|while|new|throw|async|await|fun|val|def|in|as|try|catch|true|false|null)\b)"
+    r"|(?P<pending>\b\d+(?:\.\d+)?\b)|(?P<accent>\b\w+(?=\s*\())"
+)
+
+
+def syntax(text, bg):
+    start = 0
+    for match in TOKEN.finditer(text):
+        if match.start() > start:
+            yield Span(text[start : match.start()], "base", bg)
+        yield Span(match.group(), match.lastgroup, bg)
+        start = match.end()
+    if start < len(text):
+        yield Span(text[start:], "base", bg)
+
+
+def source_rows(k, p, w):
+    start = int(p.get("start", 1))
+    lines = (
+        label(p.get("text") or p.get("source") or p.get("value") or p.get("content"))
+        .expandtabs(4)
+        .splitlines()
+    )
+    digits = len(str(start + len(lines) - 1))
+    marks = {
+        mark["line"]: mark.get("tone") for mark in p.get("marks", []) if "line" in mark
+    }
+    numbered = p.get("numbers") and w >= digits + 7
+    gutter = digits + 6 if numbered else 0
+    for n, text in enumerate(lines, start):
+        tone = marks.get(n, "dim")
+        bg = tone if tone in ("pending", "error", "success") else "code"
+        sign = {"success": "+", "pending": "▶", "error": "−", "warning": "~"}.get(
+            tone, " "
+        )
+        tokens = (
+            list(syntax(text, bg))
+            if numbered or p.get("lang")
+            else [Span(text, "base", bg)]
+        )
+        for i, part in enumerate(list(wrap(tokens, w - (gutter or 1))) or [[]]):
+            prefix = []
+            if numbered:
+                prefix = [
+                    Span(
+                        " " + sign + " " + str(n).rjust(digits) + " │"
+                        if not i
+                        else " " * (gutter - 2) + "│",
+                        tone,
+                        bg,
+                        key=k,
+                    )
+                ]
+            yield pad(prefix + [Span(" ", bg=bg, key=k)] + part, w, bg)
 
 
 class Layout:
@@ -270,7 +333,7 @@ class Layout:
         result = []
         for r in [None, *rows]:
             selected = r is not None and r["id"] == p.get("selected")
-            bg = "panel" if r is None else "active" if selected else "base"
+            bg = "base" if r is None else "active" if selected else "base"
             event = dict(ev="select", id=k, item=r["id"]) if r else None
             line = [Span("› " if selected else "  ", "accent")]
             for i, (c, size) in enumerate(zip(cols, sizes)):
@@ -315,6 +378,22 @@ class Layout:
             )
         ):
             return self.table(k, p, w)
+        if kind == "code":
+            return list(source_rows(k, p, w))
+        if kind == "stats" and p.get("items") and self.height >= 30:
+            items = p["items"]
+            rows = [[], [], []]
+            for item in items:
+                values = [label(item.get(key)) for key in ("label", "value", "sub")]
+                unit = max(9, *map(cells, values))
+                for row, t, fg in zip(
+                    rows, values, ("muted", item.get("tone", "strong"), "muted")
+                ):
+                    if row:
+                        row.append(Span("   │   ", "rule"))
+                    row.extend(pad([Span(t, fg, key=k)], unit))
+            if width(rows[0]) <= w:
+                return rows if any(i.get("sub") for i in items) else rows[:2]
         if kind in ("stats", "kv", "tabs", "segmented"):
             groups = []
             for item in p.get("items", []):
@@ -346,7 +425,36 @@ class Layout:
                             ),
                         ]
                     )
-            return list(pack(groups, w, 1 if kind in ("tabs", "segmented") else 3))
+            if kind == "tabs":
+                out = []
+                for row in pack(groups, w):
+                    out.append(
+                        [
+                            replace(
+                                s,
+                                bg="base",
+                                fg="strong" if s.bg == "focus" else "muted",
+                            )
+                            for s in row
+                        ]
+                    )
+                    if self.height >= 24:
+                        out.append(
+                            [
+                                Span("━" * s.width, "path", event=s.event, key=k)
+                                if s.bg == "focus"
+                                else Span("─" * s.width, "rule")
+                                for s in row
+                            ]
+                            + [Span("─" * (w - width(row)), "rule")]
+                        )
+                    else:
+                        out[-1] = [
+                            replace(s, bg="active", fg="key") if s.bg == "focus" else s
+                            for s in row
+                        ]
+                return out
+            return list(pack(groups, w, 3))
         if kind == "meter":
             return [list(meter(p, min(14, w)))]
         if kind == "button":
@@ -358,6 +466,18 @@ class Layout:
             tone = {"primary": "success", "danger": "error"}.get(
                 p.get("variant"), "strong"
             )
+            icon = {
+                "repeat": "↻",
+                "open": "↗",
+                "play": "▶",
+                "stop": "■",
+                "pause": "Ⅱ",
+                "redo": "↷",
+                "arrow-down": "↓",
+                "arrow-up": "↑",
+            }.get(p.get("icon"))
+            if icon and w >= 48:
+                title = icon + " " + title
             group = [Span(" " + title + " ", tone, "button", ev, k)]
             if keys:
                 group.append(Span(keys + " ", "key", "button", ev, k))
@@ -382,19 +502,39 @@ class Layout:
                 line = [replace(s, event={"href": p["href"]}, fg="path") for s in line]
             return list(wrap([replace(s, key=k) for s in line], w))
         if (
-            kind == "row"
+            (kind == "row" or role in ("test-layout", "coverage-layout"))
             and len(children) == 2
-            and all(self.v.nodes[a][0] == "col" for a in children)
-            and w >= 76
+            and all(self.v.nodes[a][0] in ("col", "card") for a in children)
+            and w >= (97 if role in ("test-layout", "coverage-layout") else 76)
         ):
-            left = int(w * 0.4)
+            left = int(
+                w * (0.48 if role in ("test-layout", "coverage-layout") else 0.4)
+            )
             a, b = children
             return [
-                pad(x, left) + [Span(" │ ", "dim")] + y
+                pad(x, left) + [Span("   ")] + y
                 for x, y in zip_longest(
                     self.build(a, left), self.build(b, w - left - 3), fillvalue=[]
                 )
             ]
+        if kind == "card" and w >= 32 and self.height >= 28:
+            lines = self.contents(k, w - 4, kind, p, children, role)
+
+            def edge(a, b):
+                return [Span(a + "─" * (w - 2) + b, "rule")]
+
+            framed = [edge("╭", "╮")]
+            for line in lines:
+                inner = [replace(s, bg="panel") if s.bg == "base" else s for s in line]
+                framed.append(
+                    [Span("│", "rule"), Span(" ", bg="panel")]
+                    + pad(fit(inner, w - 4), w - 3, "panel")
+                    + [Span("│", "rule")]
+                )
+            return framed + [edge("╰", "╯")]
+        return self.contents(k, w, kind, p, children, role)
+
+    def contents(self, k, w, kind, p, children, role):
         out = []
         if kind == "card":
             head = [Span(" " + label(p.get("head")) + " ", "title", "panel", key=k)]
@@ -428,6 +568,8 @@ class Layout:
                 and self.height >= 24
                 and (
                     p.get("gap") == "lg"
+                    or self.height >= 32
+                    and (kind == "card" or p.get("gap") == "md" and kind == "col")
                     or role in ("test-layout", "coverage-layout")
                     or k == "main"
                     and len(blocks) > 1

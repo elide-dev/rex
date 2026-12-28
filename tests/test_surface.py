@@ -196,3 +196,24 @@ class LayoutTests(unittest.TestCase):
         v.add(dict(k="text", id="a", p=dict(text="\033[2Jbad\x9d")), "s", None)
         self.assertNotIn(b"\033[2J", v.render(6, 30))
         self.assertNotIn(b"\033", v.scrollback())
+
+    def test_code_marks_survive_wrap(self):
+        from rendering import source_rows, width
+
+        rows = list(
+            source_rows(
+                "k",
+                dict(
+                    text="return square(42)\nend",
+                    start=34,
+                    numbers=True,
+                    marks=[dict(line=34, tone="pending")],
+                ),
+                15,
+            )
+        )
+        self.assertIn("▶ 34", rows[0][0].text)
+        self.assertGreater(len(rows), 2)
+        self.assertTrue(all(width(r) == 15 for r in rows))
+        self.assertEqual(rows[1][0].bg, "pending")
+        self.assertIn("35", rows[-1][0].text)

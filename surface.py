@@ -356,7 +356,12 @@ class View:
 
     def render(self, height, width):
         self.width = width
-        w = max(2, width - 2)
+        inset = 2 if width >= 84 else 1
+        w = max(2, width - 2 * inset)
+        heading = any(
+            p.get("role") in ("test-heading", "debug-heading")
+            for _, p in self.nodes.values()
+        )
         layout = Layout(self, height)
         selected = (
             self.lines[self.cursor][1]
@@ -375,6 +380,7 @@ class View:
         self.size = size = max(1, height - 2 - len(dock))
         self.lines = []
         self.positions = []
+        seen = set()
         for y, line in enumerate(body + dock):
             if getattr(self, "target", None) and any(
                 s.key == self.target for s in line
@@ -383,8 +389,11 @@ class View:
                 self.target = None
             events = [s.event for s in line if s.event]
             for ev in events or [None]:
-                if ev and self.lines and self.lines[-1][1] == ev:
-                    continue
+                if ev:
+                    ident = tuple(ev.items())
+                    if ident in seen:
+                        continue
+                    seen.add(ident)
                 self.lines.append(("".join(s.text for s in line).rstrip(), ev))
                 self.positions.append(y)
         self.cursor = next(
@@ -401,10 +410,14 @@ class View:
         ):
             self.offset = len(body) - size
         self.offset = max(0, min(self.offset, len(body) - size))
-        header = [
-            Span(" Elide ", "dark", "focus"),
-            Span("  " + self.title, "title", "panel"),
-        ]
+        header = (
+            []
+            if heading
+            else [
+                Span(" Elide ", "dark", "focus"),
+                Span("  " + self.title, "title", "panel"),
+            ]
+        )
         if len(body) > size:
             count = f" {self.offset + 1}–{self.offset + size} / {len(body)} "
             header.extend(
@@ -413,7 +426,9 @@ class View:
                     Span(count, "muted", "panel"),
                 ]
             )
-        header.append(Span(" " * (width - cells_used(header)), bg="panel"))
+        header.append(
+            Span(" " * (width - cells_used(header)), bg="base" if heading else "panel")
+        )
         visible = body[self.offset : self.offset + size]
         visible += [[]] * (size - len(visible))
         footer = self.notice or (
@@ -421,9 +436,11 @@ class View:
             if width >= 68
             else " ^N/P focus  ↵ act  ^O source  ^] quit"
         )
+        if heading and not self.notice and width >= 72:
+            footer = "  ^N/P choose    Enter activate    ^O source    PgUp/Dn scroll    ^] quit"
         rows = (
             [header]
-            + [[Span(" ")] + line for line in visible + dock]
+            + [[Span(" " * inset)] + line for line in visible + dock]
             + [[Span(footer.ljust(width), "muted", "panel")]]
         )
         return "".join(
