@@ -92,11 +92,22 @@ class ReportTests(unittest.TestCase):
         os.getenv("ELIDE_REX_TEST_GRAPHICS"), "optional Chromium renderer"
     )
     def test_live_report(self):
+        import png
+
         g = Graphics()
         self.addCleanup(g.close)
         v = sample()
         for theme in ["light", "dark"]:
-            g.page.emulate_media(color_scheme=theme)
+            with patch.dict(os.environ, ELIDE_REX_THEME=""):
+                g.input(
+                    v,
+                    b"\033[?997;2n" if theme == "light" else b"\033[?997;1n",
+                    40,
+                    None,
+                )
+            self.assertEqual(
+                g.page.evaluate("document.documentElement.dataset.theme"), theme
+            )
             for w, h in [(118, 73), (44, 27), (80, 32)]:
                 with patch("graphics.pixels", return_value=(14 * w, 28 * h)):
                     frame = g.draw(v, h, w)
@@ -106,6 +117,8 @@ class ReportTests(unittest.TestCase):
                     struct.unpack(">II", base64.b64decode(encoded)[16:24]),
                     (w * 14, h * 28),
                 )
+                _, _, rows, _ = png.Reader(bytes=base64.b64decode(encoded)).asRGBA8()
+                self.assertEqual(next(iter(rows))[3], 0)
                 self.assertFalse(g.page.locator("img").count())
                 self.assertFalse(
                     g.page.evaluate(

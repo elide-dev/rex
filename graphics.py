@@ -64,6 +64,9 @@ def pixels(rows, cols):
 
 
 class Graphics:
+    enable = b"\033[?1000h\033[?1006h\033[?2031h\033[?996n"
+    disable = b"\033[?1000l\033[?1006l\033[?2031l"
+
     def __init__(self):
         from playwright.sync_api import sync_playwright
 
@@ -78,6 +81,10 @@ class Graphics:
                 color_scheme=os.getenv("ELIDE_REX_THEME", "dark"),
             )
             self.cdp = self.page.context.new_cdp_session(self.page)
+            self.cdp.send(
+                "Emulation.setDefaultBackgroundColorOverride",
+                {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
+            )
             self.page.set_default_timeout(3000)
             self.page.set_content(
                 """<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">"""
@@ -172,6 +179,18 @@ class Graphics:
         return b"".join(transmit(shot["data"].encode("ascii"), w, h, self.ident))
 
     def input(self, view, data, h, follow):
+        for scheme in re.findall(rb"\x1b\[\?997;([12])n", data):
+            if not os.getenv("ELIDE_REX_THEME"):
+                self.page.emulate_media(
+                    color_scheme="light" if scheme == b"2" else "dark"
+                )
+                self.page.evaluate(
+                    "document.documentElement.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'"
+                )
+                self.last = None
+        data = re.sub(rb"\x1b\[\?997;[12]n", b"", data)
+        if not data:
+            return b""
         if data in (b"\033[5~", b"\033[6~"):
             self.scroll = (
                 max(1, h - 5) * self.cell[1] * (1 if data == b"\033[6~" else -1)

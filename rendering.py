@@ -200,8 +200,10 @@ def paint(line, w, focus):
                 + ";".join(
                     (
                         "1" if fg in ("title", "strong", "key", "dark") else "22",
-                        rgb(38, INK.get(fg, INK["base"])),
-                        rgb(48, PAPER.get(bg, PAPER["base"])),
+                        "39"
+                        if bg == "base" and fg in ("base", "title", "strong")
+                        else rgb(38, INK.get(fg, INK["base"])),
+                        "49" if bg == "base" else rgb(48, PAPER.get(bg, PAPER["base"])),
                     )
                 )
                 + "m"

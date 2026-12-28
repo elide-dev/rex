@@ -593,7 +593,7 @@ def run(command, follow=None):
                         close = json.loads(body)
                         if close.get("id") == view.sf:
                             if graphics:
-                                write(1, b"\033[?1000l\033[?1006l")
+                                write(1, graphics.disable)
                                 graphics.close()
                                 graphics = None
                             write(1, b"\033[0m\033[?25h\033[?1049l")
@@ -630,7 +630,7 @@ def run(command, follow=None):
                             from graphics import Graphics
 
                             graphics = Graphics()
-                            write(1, b"\033[?1000h\033[?1006h")
+                            write(1, graphics.enable)
                         write(1, graphics.draw(view, height, width))
                         continue
                     except Exception as exc:
@@ -638,7 +638,10 @@ def run(command, follow=None):
                         if graphics:
                             graphics.close()
                         graphics = None
-                        write(1, b"\033[?1000l\033[?1006l\033_Ga=d,d=A,q=2;\033\\")
+                        write(
+                            1,
+                            b"\033[?1000l\033[?1006l\033[?2031l\033_Ga=d,d=A,q=2;\033\\",
+                        )
                         view.notice = clean(str(exc))[:width]
                         frame = view.render(height, width)
                 rows = re.split(rb"(?=\x1b\[\d+;1H)", frame)
@@ -652,7 +655,7 @@ def run(command, follow=None):
                 previous = rows
     finally:
         if graphics:
-            write(1, b"\033[?1000l\033[?1006l")
+            write(1, graphics.disable)
             graphics.close()
         termios.tcsetattr(0, termios.TCSADRAIN, old)
         if active:
