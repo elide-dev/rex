@@ -135,6 +135,7 @@ class View:
         self.file_list = False
         self.graphical = False
         self.doc_scroll = []
+        self.project_browser = None
         self.sections = {}
         self.output = "overview"
         self.trace_open = False
@@ -401,6 +402,38 @@ class View:
         lines = [clean(text).replace("\n", "\r\n") for _, text, _ in self.rows(self.sf)]
         return ("\r\n".join(lines) + "\r\n").encode()
 
+    def project_controls(self, body):
+        from pathlib import Path
+
+        title = next(
+            (
+                p.get("title")
+                for _, p in self.nodes.values()
+                if p.get("role") == "info-title"
+            ),
+            None,
+        )
+        if not title or not isinstance(title, str):
+            self.project_browser = None
+            return
+        root = Path(title)
+        if (
+            not root.is_absolute()
+            or not root.is_relative_to(Path.cwd())
+            or root.resolve() != root
+            or not (root / "elide.pkl").is_file()
+        ):
+            self.project_browser = None
+            return
+        from project_view import ProjectBrowser
+
+        if not self.project_browser or self.project_browser.root != root:
+            self.project_browser = ProjectBrowser(root)
+        for name, key in self.project_browser.controls():
+            body.append([Span(name, event={"project": key})])
+        for name, event in self.project_browser.actions(self):
+            body.append([Span(name, event=event)])
+
     def render(self, height, width):
         self.width = width
         inset = 2 if width >= 84 else 1
@@ -424,6 +457,8 @@ class View:
         if len(dock) > height // 4:
             body += dock
             dock = []
+        if self.graphical:
+            self.project_controls(body)
         self.size = size = max(1, height - 2 - len(dock))
         self.lines = []
         self.positions = []
@@ -498,6 +533,9 @@ class View:
     def activate(self, event, follow):
         self.cursor = None
         self.notice = ""
+        if "project" in event and self.project_browser:
+            self.project_browser.activate(event["project"])
+            return b""
         if "search" in event:
             return b"/"
         if "report" in event:

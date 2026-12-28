@@ -160,6 +160,7 @@ class Graphics:
               if (html !== null) {
                 const old = document.querySelector('main');
                 const active = old?.querySelector('.tab.active')?.dataset.tab;
+                const filename=old?.querySelector('[data-source]')?.dataset.source;
                 const choice = old?.querySelector('.report-choice.chosen')?.textContent;
                 const regions = Array.from(old?.querySelectorAll('.scroll') || [], el => el.scrollTop);
                 const topic=old?.querySelector('.help-nav .current')?.textContent;
@@ -178,6 +179,8 @@ class Graphics:
                   main.scrollTop = top;
                   main.querySelectorAll('.scroll').forEach((el,i) => el.scrollTop = regions[i] || 0);
                 }
+                const preview=main.querySelector('[data-source]');
+                if (preview && preview.dataset.source!==filename) preview.scrollTop=0;
                 for (const area of main.querySelectorAll('.navpane,.help-results')) {
                   const row=area.querySelector('.current');
                   if (row && (row.textContent!==topic || area.classList.contains('help-results')))

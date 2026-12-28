@@ -417,6 +417,24 @@ class Report:
         children = list(self.v.children.get(k, []))
         cls = token(kind) + " " + role
         body = attr = ""
+        if role == "info-member":
+            opener = next(
+                (
+                    i
+                    for i in children
+                    if self.v.nodes[i][1].get("role") == "info-member-open"
+                ),
+                None,
+            )
+            if opener:
+                children.remove(opener)
+                ev = next(self.v.rows(opener, descend=False))[2]
+                return tag(
+                    "div",
+                    "member-row",
+                    "".join(self.node(i) for i in children) + tag("span", "muted", "→"),
+                    self.action(ev),
+                )
         if role == "run-output":
             reports = next(
                 (i for i in children if self.v.nodes[i][1].get("key") == "reports"),
@@ -636,5 +654,7 @@ class Report:
         main = "".join(
             self.node(k) for k in self.v.children.get(self.v.sf, []) if k != "dock"
         )
+        if self.v.project_browser:
+            main += self.v.project_browser.render(self)
         dock = self.node("dock") if "dock" in self.v.nodes else ""
         return tag("main", "", main) + tag("footer", "", text(self.v.notice) or dock)
