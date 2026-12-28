@@ -20,13 +20,29 @@ sh install.sh nightly --no-reload
 rex config reload
 ```
 
-Replace `nightly` with a published version tag to pin a build. Run the installer again to upgrade. It places releases under `$XDG_DATA_HOME/elide-rex` (default `~/.local/share/elide-rex`), links `~/.local/bin/elide-rex`, and registers two Lua modules alongside the Rex config. It respects `REX_CONFIG` and `XDG_CONFIG_HOME`. Configuration is checked before reload. On failure setup restores the previous launcher and configuration. Run `~/.local/bin/elide-rex uninstall` to remove the managed files and registration. Project state is preserved.
+Replace `nightly` with a published version tag to pin a build. Run the installer again to upgrade. It places releases under `$XDG_DATA_HOME/elide-rex` (default `~/.local/share/elide-rex`), links `~/.local/bin/elide-rex`, and registers three Lua modules alongside the Rex config. It respects `REX_CONFIG` and `XDG_CONFIG_HOME`. Configuration is checked before reload. On failure setup restores the previous launcher and configuration. Run `~/.local/bin/elide-rex uninstall` to remove the managed files and registration. Project state is preserved.
 
 ## Try it
 
 In an Elide project try `elide-rex test`, `elide-rex build`, `elide-rex serve .` or `elide-rex repl`. Use the runtime's shortcuts, Page Up and Page Down to scroll, Ctrl+N and Ctrl+P to highlight controls, and Enter to activate one. Ctrl+] disconnects the foreground view. Redirected commands pass through to Elide. Use `--surface=off` on commands that support it for a plain interactive terminal.
 
 The wrapper asks the runtime for a screen view over its private PTY. It reads the structured frames Elide already emits for Tern, reports its own identity as Rex and draws a text layout. It forwards program status (OSC 7501). The Tern app is unnecessary. Running `elide` directly continues to use Elide's normal terminal behavior.
+
+## Interactive reports in the checkout
+
+Run `make graphics` once with npm and Python 3.11+ available. Use the absolute path to this checkout's `elide-rex` in a Rex pane. The packaged launcher continues to use the terminal layout. The optional local Chromium renderer uses the pane's reported pixel dimensions and light or dark appearance. Set `ELIDE_REX_GRAPHICS=0` for terminal cells or override appearance with `ELIDE_REX_THEME=light` or `dark`. Run `make test-graphics` for the browser tests.
+
+- **Help** supports topic search with /, clickable sections and Markdown tables. Use j/k or Space to scroll.
+- **Project info** opens member projects and previews files. **Resolved manifest** runs `elide project export --format=json` in the selected root. **Build tasks** opens Elide's task view.
+- **Tests** shows results, expandable failure details and run activity. Press c to run with coverage. Hover or select a file on the map, or switch to the file list. Output links preview the active run's TAP, runner log and coverage JSON up to 2 MiB each.
+- **Source actions** offer Edit in a Vim split, GitHub when a tracked file has a supported GitHub origin, the configured editor and VS Code. Ctrl+O keeps the source inspector.
+- **Run**, **Build**, **Install**, **Toolchains** and **Debug** use Elide's interactive surface when available. Inline or redirected output stays in the terminal. Use `elide-rex trace FILE` for a zoomable flame chart.
+
+## Native Serve block
+
+Use **Elide · Serve directory** in Rex or run `rex block new dev.elide.serve '{"dir":"/absolute/path/to/public","port":"8080"}'`. The block serves the directory on loopback, consumes Elide's request events and retains 200 requests and log lines. Tab switches focus, j/k scroll, Esc resumes live updates, s stops and r restarts. Closing the block stops the process. The Rex command timeout is 24 hours. Direct `elide-rex serve .` uses the terminal dashboard by default.
+
+For optional local MCP navigation, configure a stdio client to run `uv run /path/to/scripts/serve_mcp.py block:ID` using the Serve block ID from `rex block list`. The agent requests navigation, a grants it and any local key takes it back. The lease expires after 30 seconds of inactivity. The bridge reports aggregate counts and selection, and can move focus. Server lifecycle controls remain local.
 
 ## From a failed test to source
 
@@ -99,7 +115,7 @@ Tests also use Lua 5.4, jq, Elide and Rex. The smoke test starts a temporary Rex
 | `elide-rex coverage [--json]` | Browse measured files or pipe exact totals and file counts into another tool. |
 | `elide-rex inspect FILE [LINE [COLUMN]]` | View annotated source. Redirect stdout for numbered text. |
 | `elide-rex paused` | Follow the project debugger in another terminal. |
-| `elide-rex source FILE` | Open a project file in VISUAL, EDITOR or vi. |
+| `elide-rex source FILE` | Open a project file in VISUAL, EDITOR or VS Code. |
 | `elide-rex diagnostics < build.log` | Group compiler diagnostics by file and print source links. Uses bundled Lua. |
 | `elide-rex link 'elide://help?topic=test'` | Route an explicit link through the shared parser. Review the target before running build or debug links. |
 | `elide-rex compose FILE.kt` | Print a private local preview URL with a runtime offering `tern compose open`. Keep the URL private. |

@@ -107,7 +107,7 @@ local function start(self)
     end
     local proc, why = rex.exec.start(
       { "elide", "serve", "--no-tui", "--host", "127.0.0.1", "--port", tostring(port), "." },
-      { cwd = self.options.dir, env = env, stdout = stream(self, false), stderr = stream(self, true) }
+      { timeout = 86400, cwd = self.options.dir, env = env, stdout = stream(self, false), stderr = stream(self, true) }
     )
     if not proc then
       self.status = "Failed"

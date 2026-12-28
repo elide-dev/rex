@@ -271,5 +271,5 @@ rex.block_type({
   key = press,
 })
 
--- Load the native dashboard and its navigation methods in the dev.elide plugin.
+-- Register the native Serve dashboard alongside the workspace.
 require("elide_serve")
