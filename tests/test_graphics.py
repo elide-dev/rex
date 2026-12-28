@@ -1,11 +1,10 @@
 import base64
 import os
-import re
 import struct
 import unittest
 from unittest.mock import patch
 
-from graphics import Graphics, pixels, transmit
+from graphics import Graphics, ImageGrid, pixels, placement
 from report import Report
 from surface import View
 
@@ -84,13 +83,15 @@ class ReportTests(unittest.TestCase):
                 v.input(b"\x0e", 40)
             self.assertEqual(v.focused_event["id"], "go")
             v.nodes["tabs"][1]["hidden"] = True
-            html = Report(v).html()
-            self.assertIn('data-id="0" data-focus', html)
+            report = Report(v)
+            report.html()
+            self.assertEqual(report.focus_id, 0)
             self.assertEqual(v.cursor, 0)
             self.assertIn(b'"id":"go"', v.input(b"\r", 40))
             v.input(b"\x0e", 40)
             v.nodes["go"][1]["disabled"] = True
-            self.assertNotIn("data-focus", Report(v).html())
+            report.html()
+            self.assertIsNone(report.focus_id)
             self.assertIsNone(v.cursor)
 
     def test_physical_pixels(self):
@@ -102,10 +103,65 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(pixels(24, 80), (1280, 768))
 
     def test_chunks(self):
-        chunks = list(transmit(b"x" * 4100, 80, 24, 1))
+        chunks = list(placement(b"x" * 4100, 80, 24, 1, 10))
+        self.assertEqual(chunks[0], b"\033[11;1H")
         self.assertIn(b"c=80,r=24,m=1;", chunks[1])
         self.assertIn(b"m=0;xxxx", chunks[2])
-        self.assertIn(b"d=I,i=2", chunks[-1])
+
+    def test_grid_damage_and_resize(self):
+        grid = ImageGrid()
+        size = (24, 80, 1280, 768)
+        calls = []
+
+        def capture(top, height):
+            calls.append((top, height))
+            return str(len(calls)).encode()
+
+        frame = grid.paint(size, 2, None, capture)
+        self.assertEqual(calls, [(0, 320), (320, 320), (640, 128)])
+        self.assertEqual(frame.count(b"?2026h"), 1)
+        self.assertEqual(frame.count(b"?2026l"), 1)
+        self.assertEqual(grid.paint(size, 2, [], capture), b"")
+        frame = grid.paint(size, 2, [(158, 161)], capture)
+        self.assertEqual(calls[3:], [(0, 320), (320, 320)])
+        self.assertEqual(frame.count(b"a=T"), 2)
+        self.assertEqual(frame.count(b"d=I"), 2)
+        self.assertFalse(grid.paint(size, 2, [(0, 20)], lambda *_: b"4"))
+        frame = grid.paint((21, 80, 1280, 673), 2, None, capture)
+        self.assertEqual(calls[-1], (0, 673))
+        self.assertEqual(frame.count(b"d=I"), 3)
+        self.assertEqual(frame.count(b"a=T"), 1)
+
+    @unittest.skipUnless(
+        os.getenv("ELIDE_REX_TEST_GRAPHICS"), "optional Chromium renderer"
+    )
+    def test_retained_pixels_match_full_frame(self):
+        import png
+
+        def rgba(encoded):
+            return b"".join(
+                bytes(r)
+                for r in png.Reader(bytes=base64.b64decode(encoded)).asRGBA8()[2]
+            )
+
+        g = Graphics()
+        self.addCleanup(g.close)
+        v = sample()
+        v.graphical = True
+        with patch("graphics.pixels", return_value=(616, 756)):
+            g.draw(v, 27, 44)
+            v.input(b"\x0e", 27)
+            focus = g.draw(v, 27, 44)
+            self.assertEqual(focus.count(b"a=T"), 1)
+            self.assertEqual(g.page.locator("[data-focus]").inner_text(), "Tests")
+            rect = g.page.locator(".button").first.bounding_box()
+            g.hover([rect["x"] + 4, rect["y"] + 4])
+            self.assertTrue(g.capture())
+            assembled = b"".join(rgba(data) for _, data in g.grid.bands.values())
+            self.assertTrue(
+                assembled == rgba(g.snapshot(0, 756)),
+                "partial repaint differs from full frame",
+            )
 
     @unittest.skipUnless(
         os.getenv("ELIDE_REX_TEST_GRAPHICS"), "optional Chromium renderer"
@@ -168,12 +224,18 @@ class ReportTests(unittest.TestCase):
                 with patch("graphics.pixels", return_value=(14 * w, 28 * h)):
                     frame = g.draw(v, h, w)
                     self.assertFalse(g.draw(v, h, w))
-                encoded = b"".join(re.findall(rb"m=[01];([A-Za-z0-9+/=]+)", frame))
-                self.assertEqual(
-                    struct.unpack(">II", base64.b64decode(encoded)[16:24]),
-                    (w * 14, h * 28),
-                )
-                _, _, rows, _ = png.Reader(bytes=base64.b64decode(encoded)).asRGBA8()
+                height = 0
+                for top, (_, encoded) in g.grid.bands.items():
+                    data = base64.b64decode(encoded)
+                    width, rows = struct.unpack(">II", data[16:24])
+                    self.assertEqual(width, w * 14)
+                    self.assertEqual(top * 28, height)
+                    height += rows
+                self.assertEqual(height, h * 28)
+                self.assertIn(b"a=T", frame)
+                _, _, rows, _ = png.Reader(
+                    bytes=base64.b64decode(g.grid.bands[0][1])
+                ).asRGBA8()
                 self.assertEqual(next(iter(rows))[3], 0)
                 self.assertFalse(g.page.locator("img").count())
                 self.assertFalse(

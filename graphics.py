@@ -55,14 +55,55 @@ def stylesheet():
     )
 
 
-def transmit(encoded, cols, rows, ident):
-    """Chunk the browser’s base64 PNG directly into a double-buffered placement."""
-    yield b"\033[?2026h\033[H"
+def placement(encoded, cols, rows, ident, top):
+    """A Kitty placement in terminal cells, with an exact backing-pixel PNG."""
+    yield f"\033[{top + 1};1H".encode()
     for i in range(0, len(encoded), 4096):
         cmd = f"a=T,f=100,i={ident},q=2,C=1,c={cols},r={rows}," if not i else ""
         more = int(i + 4096 < len(encoded))
         yield f"\033_G{cmd}m={more};".encode() + encoded[i : i + 4096] + b"\033\\"
-    yield f"\033_Ga=d,d=I,i={3 - ident},q=2;\033\\\033[?2026l".encode()
+
+
+class ImageGrid:
+    """Retain unchanged bands and swap changed placements in a single frame."""
+
+    def __init__(self):
+        self.bands = {}
+        self.geometry = None
+
+    def paint(self, geometry, scale, dirty, capture):
+        h, w, x, y = geometry
+        resized = self.geometry != geometry
+        # Only split along whole pixel boundaries, even on fractional displays.
+        stride = 10 if y % h == 0 else h
+        current = {}
+        chunks = []
+        for top in range(0, h, stride):
+            end = min(top + stride, h)
+            a, b = top * y // h, end * y // h
+            old = self.bands.get(top)
+            if (
+                not resized
+                and dirty is not None
+                and not any(low * scale < b and high * scale > a for low, high in dirty)
+            ):
+                current[top] = old
+                continue
+            png = capture(a, b - a)
+            if not resized and old[1] == png:
+                current[top] = old
+                continue
+            base = 2 * top + 1
+            ident = base + int(bool(old and old[0] == base))
+            current[top] = ident, png
+            chunks.extend(placement(png, w, end - top, ident, top))
+        for top, (ident, _) in self.bands.items():
+            if top not in current or current[top][0] != ident:
+                chunks.append(f"\033_Ga=d,d=I,i={ident},q=2;\033\\".encode())
+        self.bands, self.geometry = current, geometry
+        if not chunks:
+            return b""
+        return b"".join([b"\033[?2026h", *chunks, b"\033[H\033[?2026l"])
 
 
 def pixels(rows, cols):
@@ -88,7 +129,10 @@ class Graphics:
         self.driver = sync_playwright().start()
         try:
             self.browser = self.driver.chromium.launch(
-                chromium_sandbox=True, executable_path=os.getenv("ELIDE_REX_CHROMIUM")
+                # Headless captures are demand driven. Do not wait for virtual vsync.
+                args=["--disable-frame-rate-limit", "--disable-gpu-vsync"],
+                chromium_sandbox=True,
+                executable_path=os.getenv("ELIDE_REX_CHROMIUM"),
             )
             self.scale = 2
             self.page = self.browser.new_page(
@@ -106,20 +150,15 @@ class Graphics:
             )
             self.page.add_style_tag(content=stylesheet())
             self.page.evaluate((ASSETS / "coverage.js").read_text())
-            self.page.evaluate("""() => {
-              const scheme = matchMedia('(prefers-color-scheme: dark)');
-              const set = () => document.documentElement.dataset.theme = scheme.matches ? 'dark' : 'light';
-              set();
-              scheme.addEventListener('change', set);
-              return Promise.all(Array.from(document.fonts, font => font.load()));
-            }""")
+            self.page.evaluate(Path(__file__).with_name("renderer.js").read_text())
         except Exception:
             self.driver.stop()
             raise
         self.doc_scroll = []
-        self.hover_changed = False
+        self.dirty = []
         self.last = None
-        self.ident = 2
+        self.grid = ImageGrid()
+        self.focus = None
         self.events = []
         self.scroll = 0
         self.pointer = None
@@ -137,10 +176,12 @@ class Graphics:
         self.events = report.events
         x, y = pixels(h, w)
         state = content, h, w, x, y
+        focus = getattr(report, "focus_id", None)
         if (
             state == self.last
             and not self.scroll
-            and not self.hover_changed
+            and self.dirty == []
+            and self.focus == focus
             and not self.doc_scroll
         ):
             return b""
@@ -156,110 +197,54 @@ class Graphics:
                 )
             )
 
-        self.page.evaluate(
-            """([html, delta, pointer, commands]) => {
-              if (html !== null) {
-                const old = document.querySelector('main');
-                const active = old?.querySelector('.tab.active')?.dataset.tab;
-                const filename=old?.querySelector('[data-source]')?.dataset.source;
-                const choice = old?.querySelector('.report-choice.chosen')?.textContent;
-                const regions = Array.from(old?.querySelectorAll('.scroll') || [], el => el.scrollTop);
-                const topic=old?.querySelector('.help-nav .current')?.textContent;
-                const selected = old?.querySelector('tr.current')?.dataset.row;
-                const stop = old?.querySelector('.stop,.miss')?.textContent;
-                const focused = old?.querySelector('[data-focus]')?.textContent;
-                const top = old?.scrollTop || 0;
-                document.body.innerHTML = html;
-                for (const el of document.querySelectorAll('[data-fraction]')) {
-                  const mark = coverageMark(Number(el.dataset.fraction), {low: .5, high: .8});
-                  for (const [key, value] of Object.entries(mark)) el.style.setProperty(key, value);
-                }
-                const main = document.querySelector('main');
-                const same = main.querySelector('.tab.active')?.dataset.tab === active;
-                if (same && main.querySelector('.report-choice.chosen')?.textContent === choice) {
-                  main.scrollTop = top;
-                  main.querySelectorAll('.scroll').forEach((el,i) => el.scrollTop = regions[i] || 0);
-                }
-                const preview=main.querySelector('[data-source]');
-                if (preview && preview.dataset.source!==filename) preview.scrollTop=0;
-                for (const area of main.querySelectorAll('.navpane,.help-results')) {
-                  const row=area.querySelector('.current');
-                  if (row && (row.textContent!==topic || area.classList.contains('help-results')))
-                    row.scrollIntoView({block:'nearest',container:'nearest'});
-                }
-                const focus = document.querySelector('[data-focus]');
-                const current = main.querySelector('tr.current');
-                if (focus && (!same || focus.textContent !== focused)) {
-                  focus.scrollIntoView({block:'nearest'});
-                } else if (!focus && current && (!same || current.dataset.row !== selected)) {
-                  current.scrollIntoView({block:'nearest', container:'nearest'});
-                }
-                const mark = main.querySelector('.stop,.miss');
-                const region = mark?.closest('.scroll');
-                if (!focus && region && (!same || mark.textContent !== stop || selected !== current?.dataset.row))
-                  region.scrollTop += mark.getBoundingClientRect().top
-                    - region.getBoundingClientRect().top - region.clientHeight/2;
-              }
-              const doc=document.querySelector('.help-doc');
-              if (doc) for (const cmd of commands) {
-                const amount={'start':-doc.scrollHeight,'end':doc.scrollHeight,'page-down':doc.clientHeight*.9,'page-up':-doc.clientHeight*.9,'line-up':-30,'line-down':30};
-                doc.scrollTop+=amount[cmd] || 0;
-              }
-              if (delta) {
-                const region = pointer ? document.elementFromPoint(...pointer)?.closest('.scroll') : doc;
-                const top = region?.scrollTop;
-                if (region) region.scrollTop += delta;
-                if (!region || region.scrollTop === top) document.querySelector('main').scrollTop += delta;
-              }
-            }""",
-            [
-                content if state != self.last else None,
-                self.scroll,
-                self.pointer,
-                self.doc_scroll,
-            ],
+        self.invalidate(
+            self.page.evaluate(
+                "args => viewport.update(args)",
+                [
+                    content if state != self.last else None,
+                    focus,
+                    self.scroll,
+                    self.pointer,
+                    self.doc_scroll,
+                ],
+            )
         )
         self.scroll = 0
+        self.doc_scroll = []
         self.pointer = None
-        self.hover_changed = False
+        self.focus = focus
         self.last = state
         return self.capture()
 
+    def invalidate(self, ranges):
+        if ranges is None:
+            self.dirty = None
+        elif self.dirty is not None:
+            self.dirty.extend(ranges)
+
     def capture(self):
-        _, h, w, x, y = self.last
-        self.hover_changed = False
-        # Capture the precise backing rectangle, without rounding to full cells.
-        shot = self.cdp.send(
+        result = self.grid.paint(self.last[1:], self.scale, self.dirty, self.snapshot)
+        self.dirty = []
+        return result
+
+    def snapshot(self, top, height):
+        return self.cdp.send(
             "Page.captureScreenshot",
             dict(
                 format="png",
                 optimizeForSpeed=True,
                 clip=dict(
                     x=0,
-                    y=0,
-                    width=x / self.scale,
-                    height=y / self.scale,
+                    y=top / self.scale,
+                    width=self.last[3] / self.scale,
+                    height=height / self.scale,
                     scale=self.scale,
                 ),
             ),
-        )
-        self.ident = 3 - self.ident
-        return b"".join(transmit(shot["data"].encode("ascii"), w, h, self.ident))
+        )["data"].encode("ascii")
 
     def hover(self, point):
-        self.hover_changed |= self.page.evaluate(
-            """([x,y]) => {
-                      const prev = document.querySelector('[data-hover]');
-                      const next = document.elementFromPoint(x,y)?.closest('[data-id],.line');
-                      if ((prev || null) === (next || null)) return false;
-                      prev?.removeAttribute('data-hover');
-                      next?.setAttribute('data-hover','');
-                      const title = document.querySelector('.coverage-caption');
-                      if (title) title.textContent = next?.dataset.summary || 'Line coverage by file';
-                      return true;
-                    }""",
-            point,
-        )
+        self.invalidate(self.page.evaluate("point => viewport.hover(point)", point))
 
     def motion(self, data):
         """Coalesce successive moves. A hover never changes Elide's layout."""
@@ -267,7 +252,7 @@ class Graphics:
             return None
         x, y = data.rsplit(b";", 2)[1:]
         self.hover([(int(x) - 0.5) * self.cell[0], (int(y[:-1]) - 0.5) * self.cell[1]])
-        return self.capture() if self.hover_changed else b""
+        return self.capture() if self.dirty != [] else b""
 
     def input(self, view, data, h, follow):
         for scheme in re.findall(rb"\x1b\[\?997;([12])n", data):

@@ -92,7 +92,12 @@ def code(p):
             if p.get("numbers")
             else ""
         )
-        out += tag("div", "line " + bg, gutter + tag("span", "", content or " "))
+        out += tag(
+            "div",
+            "line " + bg,
+            gutter + tag("span", "", content or " "),
+            "data-center" if bg in ("stop", "miss") else "",
+        )
     return tag("pre", "", out)
 
 
@@ -191,17 +196,16 @@ class Report:
     def __init__(self, view):
         self.v = view
         self.events = []
-        self.focus = view.focused_event
+        self.focus_id = None
 
     def action(self, event):
         if not event:
             return ""
+        index = len(self.events)
+        if event == self.v.focused_event and self.focus_id is None:
+            self.focus_id = index
         self.events.append(event)
-        return (
-            f'data-id="{len(self.events) - 1}"'
-            + (" data-focus" if event == self.focus else "")
-            + (" data-link" if "href" in event else "")
-        )
+        return f'data-id="{index}"' + (" data-link" if "href" in event else "")
 
     def destinations(self, actions):
         return tag(
@@ -287,7 +291,12 @@ class Report:
                 "tr",
                 "current" if r["id"] == p.get("selected") else "",
                 cells(r),
-                attr + f' data-row="{text(r["id"])}"',
+                attr
+                + (
+                    f' data-reveal="{text(r["id"])}"'
+                    if r["id"] == p.get("selected")
+                    else ""
+                ),
             )
         table = tag(
             "div",
@@ -311,7 +320,12 @@ class Report:
             title = tag(
                 "div",
                 "row between",
-                tag("span", "coverage-caption", "Line coverage by file")
+                tag(
+                    "span",
+                    "coverage-caption",
+                    "Line coverage by file",
+                    'data-caption="Line coverage by file"',
+                )
                 + tag(
                     "span",
                     "row muted",
@@ -335,7 +349,8 @@ class Report:
                 "span",
                 "report-choice" + (" chosen" if name == active else ""),
                 title,
-                self.action({"report": name}),
+                self.action({"report": name})
+                + (f' data-page="{text(name)}"' if name == active else ""),
             )
             for title, name in choices(files)
         )
@@ -535,6 +550,7 @@ class Report:
                 selected == k or selected.rsplit(".", 1)[-1] == p.get("key")
             ):
                 cls += " current"
+                attr += f' data-reveal="{text(k)}"'
         elif kind == "text":
             body = self.spans(p)
         elif kind == "select" and role == "project-runs":
@@ -572,7 +588,12 @@ class Report:
                     "div",
                     "tab active" if i["id"] == p.get("active") else "tab",
                     text(i),
-                    self.action(ev) + f' data-tab="{text(i["id"])}"',
+                    self.action(ev)
+                    + (
+                        f' data-page="{text(i["id"])}"'
+                        if i["id"] == p.get("active")
+                        else ""
+                    ),
                 )
         elif kind == "stats":
             for i in p["items"]:
@@ -626,6 +647,8 @@ class Report:
         elif kind not in ("col", "row", "buttons", "scroll", "icon"):
             for _, value, event in self.v.rows(k, descend=False):
                 body += tag("div", "text", text(value), self.action(event))
+        if role == "help-doc":
+            attr += " data-document"
         if p.get("key") == "navpane":
             cls += " scroll navpane"
         if p.get("key") == "frames-split":
@@ -641,6 +664,7 @@ class Report:
         return tag("div", cls, body + "".join(self.node(i) for i in children), attr)
 
     def html(self):
+        self.focus_id = None
         self.v.sync_project()
         self.events = []
         main = "".join(
