@@ -212,7 +212,7 @@ class LayoutTests(unittest.TestCase):
                 15,
             )
         )
-        self.assertIn("▶ 34", rows[0][0].text)
+        self.assertIn("→ 34", rows[0][0].text)
         self.assertGreater(len(rows), 2)
         self.assertTrue(all(width(r) == 15 for r in rows))
         self.assertEqual(rows[1][0].bg, "pending")

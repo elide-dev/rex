@@ -79,8 +79,8 @@ def pixels(rows, cols):
 
 
 class Graphics:
-    enable = b"\033[?1000h\033[?1006h\033[?2031h\033[?996n"
-    disable = b"\033[?1000l\033[?1006l\033[?2031l"
+    enable = b"\033[?1003h\033[?1006h\033[?2031h\033[?996n"
+    disable = b"\033[?1003l\033[?1006l\033[?2031l"
 
     def __init__(self):
         from playwright.sync_api import sync_playwright
@@ -116,6 +116,7 @@ class Graphics:
         except Exception:
             self.driver.stop()
             raise
+        self.hover_changed = False
         self.last = None
         self.ident = 2
         self.events = []
@@ -133,7 +134,7 @@ class Graphics:
         self.events = report.events
         x, y = pixels(h, w)
         state = content, h, w, x, y
-        if state == self.last and not self.scroll:
+        if state == self.last and not self.scroll and not self.hover_changed:
             return b""
         if self.last is None or self.last[1:] != state[1:]:
             # A CSS pixel is a point on Retina displays. Keep the physical
@@ -182,6 +183,7 @@ class Graphics:
         )
         self.scroll = 0
         self.pointer = None
+        self.hover_changed = False
         self.last = state
         # Capture the precise backing rectangle, without rounding to full cells.
         shot = self.cdp.send(
@@ -225,6 +227,20 @@ class Graphics:
                 if button in (b"64", b"65"):
                     self.pointer = point
                     self.scroll += 48 if button == b"65" else -48
+                if button == b"35":
+                    self.hover_changed |= self.page.evaluate(
+                        """([x,y]) => {
+                      const prev = document.querySelector('[data-hover]');
+                      const next = document.elementFromPoint(x,y)?.closest('[data-id],.line');
+                      if ((prev || null) === (next || null)) return false;
+                      prev?.removeAttribute('data-hover');
+                      next?.setAttribute('data-hover','');
+                      const title = document.querySelector('.coverage-caption');
+                      if (title) title.textContent = next?.dataset.summary || 'Line coverage by file';
+                      return true;
+                    }""",
+                        point,
+                    )
                 if button != b"0":
                     continue
                 index = self.page.evaluate(

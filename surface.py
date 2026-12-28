@@ -132,6 +132,8 @@ class View:
         self.chunks = bytearray()
         self.follow_editor = True
         self.destinations = {}
+        self.file_list = False
+        self.graphical = False
 
     def source_actions(self, p):
         href = p.get("href", "")
@@ -469,6 +471,9 @@ class View:
     def activate(self, event, follow):
         self.cursor = None
         self.notice = ""
+        if "file_list" in event:
+            self.file_list = not self.file_list
+            return b""
         if "menu" in event:
             self.menu = event["menu"] if self.menu != event["menu"] else None
             return b""
@@ -660,8 +665,9 @@ def run(command, follow=None):
                 write(fd, data)
                 dirty = True
             if active and dirty:
+                view.graphical = bool(want_graphics and not view.flow)
                 frame = view.render(height, width)
-                if want_graphics and view.nodes:
+                if view.graphical and view.nodes:
                     try:
                         if not graphics:
                             from graphics import Graphics
@@ -671,13 +677,13 @@ def run(command, follow=None):
                         write(1, graphics.draw(view, height, width))
                         continue
                     except Exception as exc:
-                        want_graphics = False
+                        view.graphical = want_graphics = False
                         if graphics:
                             graphics.close()
                         graphics = None
                         write(
                             1,
-                            b"\033[?1000l\033[?1006l\033[?2031l\033_Ga=d,d=A,q=2;\033\\",
+                            b"\033[?1003l\033[?1006l\033[?2031l\033_Ga=d,d=A,q=2;\033\\",
                         )
                         view.notice = clean(str(exc))[:width]
                         frame = view.render(height, width)

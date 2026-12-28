@@ -120,6 +120,16 @@ class ReportTests(unittest.TestCase):
             ["0.00%", "50.00%", "0.00%", "65.00%", "82.50%", "100.00%"],
         )
         self.assertEqual(len(set(m[1] for m in marks)), 6)
+        self.assertFalse(g.page.locator("table").count())
+        rect = g.page.locator(".tile").first.bounding_box()
+        move = f"\033[<35;{int((rect['x'] + 12) / 7) + 1};{int((rect['y'] + 12) / 14) + 1}M".encode()
+        self.assertFalse(g.input(v, move, 73, None))
+        self.assertIn("module0.js", g.page.locator(".coverage-caption").inner_text())
+        self.assertIsNone(v.cursor)
+        v.activate({"file_list": True}, None)
+        g.draw(v, 73, 118)
+        self.assertEqual(g.page.locator("table tr").count(), 7)
+        self.assertFalse(g.page.locator(".tile").count())
         v = sample()
         for theme in ["light", "dark"]:
             with patch.dict(os.environ, ELIDE_REX_THEME=""):

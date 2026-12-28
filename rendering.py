@@ -266,7 +266,7 @@ def source_rows(k, p, w):
     for n, text in enumerate(lines, start):
         tone = marks.get(n, "dim")
         bg = tone if tone in ("pending", "error", "success") else "code"
-        sign = {"success": "+", "pending": "▶", "error": "−", "warning": "~"}.get(
+        sign = {"success": "+", "pending": "→", "error": "−", "warning": "~"}.get(
             tone, " "
         )
         tokens = (
@@ -333,6 +333,8 @@ class Layout:
             cols.pop(i)
             sizes.pop(i)
         result = []
+        if p.get("role") == "coverage-files" and self.v.graphical:
+            result.append([Span("Files", "accent", event={"file_list": True}, key=k)])
         for r in [None, *rows]:
             selected = r is not None and r["id"] == p.get("selected")
             bg = "base" if r is None else "active" if selected else "base"
@@ -481,9 +483,9 @@ class Layout:
             icon = {
                 "repeat": "↻",
                 "open": "↗",
-                "play": "▶",
-                "stop": "■",
-                "pause": "Ⅱ",
+                "play": "→",
+                "stop": "□",
+                "pause": "∥",
                 "redo": "↷",
                 "arrow-down": "↓",
                 "arrow-up": "↑",

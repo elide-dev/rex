@@ -99,7 +99,7 @@ def display(win, root, watch):
                 page = max(1, h - slots - 3)
                 start = max(1, min(line - page // 2, len(doc.lines) - page + 1))
                 for i in range(start, min(start + page, len(doc.lines) + 1)):
-                    marker = "▶" if i == frame["line"] else "●" if i in marks else " "
+                    marker = "→" if i == frame["line"] else "●" if i in marks else " "
                     put(
                         win,
                         i - start + 1,

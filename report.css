@@ -575,26 +575,32 @@ th:not(.grow) {
 .coverage-list {
   gap: 10px;
 }
-.map-grid {
-  display: grid;
-  grid-template-columns: 1.18fr 1fr;
-  gap: 16px;
-}
+.coverage-caption { font-weight: 500; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; flex:1; }
+.coverage-toggle { color: var(--primary-emphasis); padding: 3px 6px; }
+.eld-coverage > .row {margin-bottom:6px;}
+[data-hover]:not(.tile,.line) {background:var(--hover)}
+.tile[data-hover],.tile[data-current],.tile[data-focus] {outline:none;}
+.tile[data-hover] .file,.tile[data-current] .file,.tile[data-focus] .file {text-decoration: underline; text-underline-offset: 3px;}
+.tile[data-current]::after {content:""; position:absolute; bottom: 6px;right: 6px; border-radius:50%;width:5px;height:5px;background:currentColor}
+.line[data-hover] .num {color:var(--foreground);}
+.line[data-hover] {box-shadow:inset 2px 0 var(--primary-emphasis)}
 .treemap {
   position: relative;
-  height: clamp(235px, 34vh, 420px);
+  height: clamp(215px, 29vh, 360px);
 }
 .tile {
   position: absolute;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 8px;
+  padding: 7px;
+  container-type: size;
   overflow: hidden;
   clip-path: inset(1px round 3px);
 
 }
 .tile .file {
+  flex: none;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -656,12 +662,6 @@ th:not(.grow) {
 .test-detail > .head {
   font-family: var(--eld-font-mono);
 }
-@media (max-width: 640px) {
-  .map-grid {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-}
 @media (max-height: 540px) {
   .treemap {
     height: 194px;
@@ -681,3 +681,13 @@ th:not(.grow) {
 .destination { padding: 4px 10px; }
 .destination + .destination {border-left: 1px solid var(--border)}
 .destination[data-focus] {background: var(--primary-soft); color:var(--primary-emphasis)}
+@container (height < 44px) {
+ .tile .value {display:none}
+ .tile .file {font-size:12px;line-height:1.1}
+}
+@container (height < 13px) or (width < 44px) {
+ .tile .file,.tile .value {display:none}
+}
+@container (width < 100px) {
+ .tile .file {font-family:var(--eld-font-sans);font-size:12px}
+}

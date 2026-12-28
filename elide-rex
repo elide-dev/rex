@@ -262,7 +262,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
                 *rest,
             ]
 
-    def follow(url, destination="editor"):
+    def follow(url, destination="inspect"):
         route = link_command(root, tools, url)
         if route[0] == "source":
             _, filename, line, column = route
@@ -277,7 +277,9 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
                     stderr=subprocess.DEVNULL,
                 )
                 return
-            if destination == "edit":
+            if destination == "inspect":
+                route = ["inspect", filename, line, column]
+            elif destination == "edit":
                 route = ["edit", filename, line or "1", column or "1"]
             else:
                 cmd = source_actions.command(
@@ -301,6 +303,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
                     return
                 route = ["source", filename, line or "1", column or "1"]
         if route[0] not in (
+            "inspect",
             "edit",
             "source",
             "help",

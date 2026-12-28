@@ -38,7 +38,7 @@ def code(p):
         tone = marks.get(n, "muted")
         bg = {"success": "hit", "pending": "stop", "error": "miss"}.get(tone, "")
         gutter = (
-            tag("span", "num " + token(tone), ("▶ " if bg == "stop" else "") + str(n))
+            tag("span", "num " + token(tone), ("→ " if bg == "stop" else "") + str(n))
             if p.get("numbers")
             else ""
         )
@@ -79,7 +79,7 @@ def quantity(value):
     return text(m[1]) + tag("small", "unit", text(m[2]))
 
 
-def coverage_map(rows):
+def coverage_map(rows, selected):
     files = []
     for r, attr in rows:
         cells = r["cells"]
@@ -98,6 +98,9 @@ def coverage_map(rows):
         fraction = covered / total
         style = f"left:{x:.5f}%;top:{y:.5f}%;width:{w:.5f}%;height:{h:.5f}%"
         attr += f' data-fraction="{fraction}"'
+        attr += f' data-summary="{text(cells["file"])} · {covered} of {total} lines · {total - covered} missed"'
+        if cells is selected:
+            attr += " data-current"
         tile = tag("span", "file", text(cells["file"]))
         if covered < total:
             tile += tag(
@@ -212,20 +215,30 @@ class Report:
         )
 
         if coverage and entries:
+            selected = next(
+                (r["cells"] for r, _ in entries if r["id"] == p.get("selected")), None
+            )
+            chart = coverage_map(entries, selected)
+            if not chart:
+                return table
+            toggle = tag(
+                "span",
+                "coverage-toggle",
+                "Show map" if self.v.file_list else f"List {len(entries)} files",
+                self.action({"file_list": True}),
+            )
             title = tag(
                 "div",
                 "row between",
-                tag("span", "strong", "Line coverage by file")
+                tag("span", "coverage-caption", "Line coverage by file")
                 + tag(
                     "span",
                     "row muted",
-                    "0" + tag("i", "scale eld-coverage-scale", "") + "100%",
+                    "0" + tag("i", "scale eld-coverage-scale", "") + "100%" + toggle,
                 ),
             )
             return tag(
-                "div",
-                "eld-coverage",
-                title + tag("div", "map-grid", coverage_map(entries) + table),
+                "div", "eld-coverage", title + (table if self.v.file_list else chart)
             )
         if segments:
             return tag("div", "outcomes", "".join(segments)) + table
@@ -272,9 +285,9 @@ class Report:
             icon = {
                 "open": "↗",
                 "repeat": "↻",
-                "play": "▶",
-                "pause": "Ⅱ",
-                "stop": "■",
+                "play": "→",
+                "pause": "∥",
+                "stop": "□",
                 "redo": "↷",
                 "arrow-up": "↑",
                 "arrow-down": "↓",
