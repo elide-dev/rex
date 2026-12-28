@@ -134,10 +134,18 @@ class View:
         self.destinations = {}
         self.file_list = False
         self.graphical = False
+        self.sections = {}
+
+    def collapsed(self, key):
+        return self.sections.get(key, self.nodes[key][1].get("collapsed", False))
 
     def source_actions(self, p):
         href = p.get("href", "")
-        if p.get("disabled") or not str(href).startswith("elide://source?"):
+        if (
+            not str(p.get("role", "")).endswith("-source")
+            or p.get("disabled")
+            or not str(href).startswith("elide://source?")
+        ):
             return []
         from source_actions import destinations
 
@@ -163,6 +171,7 @@ class View:
         for child in self.children.pop(key, [])[:]:
             self.remove(child)
         self.nodes.pop(key, None)
+        self.sections.pop(key, None)
         if key in self.parents:
             parent = self.parents.pop(key)
             if parent in self.children:
@@ -246,7 +255,7 @@ class View:
                     cols=cols,
                     credits=2,
                     features=["flow"],
-                    kinds="row col text button table chart list item tabs input picker scroll stats badge code markdown".split(),
+                    kinds="row col text button table chart list item tabs input picker scroll stats badge code markdown ansi card empty section progress meter kv".split(),
                 )
             if msg.get("q") == "blobs":
                 return packet(b"r", r="blobs", have=[])
@@ -471,6 +480,10 @@ class View:
     def activate(self, event, follow):
         self.cursor = None
         self.notice = ""
+        if "section" in event:
+            key = event["section"]
+            self.sections[key] = not self.collapsed(key)
+            return b""
         if "file_list" in event:
             self.file_list = not self.file_list
             return b""
@@ -588,9 +601,7 @@ def run(command, follow=None):
     graphics = None
     from graphics import enabled
 
-    want_graphics = (
-        command[1:3] in (["tern", "project"], ["tern", "debug"]) and enabled()
-    )
+    want_graphics = enabled()
     dimensions = None
     previous = []
     try:

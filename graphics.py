@@ -152,7 +152,11 @@ class Graphics:
             """([html, delta, pointer]) => {
               if (html !== null) {
                 const old = document.querySelector('main');
-                const active = old?.querySelector('.tab.active')?.textContent;
+                const active = old?.querySelector('.tab.active')?.dataset.tab;
+                const regions = Array.from(old?.querySelectorAll('.scroll') || [], el => el.scrollTop);
+                const selected = old?.querySelector('tr.current')?.dataset.row;
+                const stop = old?.querySelector('.stop,.miss')?.textContent;
+                const focused = old?.querySelector('[data-focus]')?.textContent;
                 const top = old?.scrollTop || 0;
                 document.body.innerHTML = html;
                 for (const el of document.querySelectorAll('[data-fraction]')) {
@@ -160,17 +164,23 @@ class Graphics:
                   for (const [key, value] of Object.entries(mark)) el.style.setProperty(key, value);
                 }
                 const main = document.querySelector('main');
-                if (main.querySelector('.tab.active')?.textContent === active)
+                const same = main.querySelector('.tab.active')?.dataset.tab === active;
+                if (same) {
                   main.scrollTop = top;
-                const focus = document.querySelector('[data-focus]');
-                if (focus) focus.scrollIntoView({block:'nearest'});
-                else {
-                  document.querySelector('tr.current')?.scrollIntoView({block:'nearest'});
-                  const mark = document.querySelector('.stop,.miss');
-                  const region = mark?.closest('.scroll');
-                  if (region) region.scrollTop = mark.getBoundingClientRect().top
-                    - region.getBoundingClientRect().top - region.clientHeight/2;
+                  main.querySelectorAll('.scroll').forEach((el,i) => el.scrollTop = regions[i] || 0);
                 }
+                const focus = document.querySelector('[data-focus]');
+                const current = main.querySelector('tr.current');
+                if (focus && (!same || focus.textContent !== focused)) {
+                  focus.scrollIntoView({block:'nearest'});
+                } else if (!focus && current && (!same || current.dataset.row !== selected)) {
+                  current.scrollIntoView({block:'nearest'});
+                }
+                const mark = main.querySelector('.stop,.miss');
+                const region = mark?.closest('.scroll');
+                if (!focus && region && (!same || mark.textContent !== stop || selected !== current?.dataset.row))
+                  region.scrollTop += mark.getBoundingClientRect().top
+                    - region.getBoundingClientRect().top - region.clientHeight/2;
               }
               if (delta) {
                 const region = pointer && document.elementFromPoint(...pointer)?.closest('.scroll');

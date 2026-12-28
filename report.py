@@ -140,6 +140,8 @@ class Report:
             return "".join(self.spans(item) for item in v)
         if not isinstance(v, dict):
             return text(v)
+        if v.get("dot"):
+            return tag("span", token(v["dot"]), text(v))
         if "meter" in v:
             return bar(v["meter"])
         href = v.get("href", "")
@@ -206,7 +208,7 @@ class Report:
                 "tr",
                 "current" if r["id"] == p.get("selected") else "",
                 cells(r),
-                attr,
+                attr + f' data-row="{text(r["id"])}"',
             )
         table = tag(
             "div",
@@ -252,7 +254,36 @@ class Report:
         children = list(self.v.children.get(k, []))
         cls = token(kind) + " " + role
         body = attr = ""
-        if kind == "text":
+        if kind == "section" and p.get("head") in children:
+            head = p["head"]
+            children.remove(head)
+            body = self.node(head)
+            cls += " col"
+            if p.get("collapsible"):
+                closed = self.v.collapsed(k)
+                body = tag(
+                    "div",
+                    "row section-control",
+                    ("›" if closed else "⌄") + body,
+                    self.action({"section": k}),
+                )
+                if closed:
+                    children = []
+        elif kind == "empty":
+            body = tag("span", "strong", text(p.get("title"))) + tag(
+                "div", "muted", text(p.get("text"))
+            )
+        elif kind in ("ansi", "log", "pre"):
+            raw = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", label(p))
+            return tag("pre", "output", text(raw))
+        elif kind == "progress":
+            body = tag("span", "muted", text(p.get("text"))) + bar(p)
+        elif kind == "item":
+            attr = self.action(dict(ev="select", id=self.v.parents[k], item=k))
+            body = text(p.get("label"))
+            if self.v.nodes[self.v.parents[k]][1].get("selected") == k:
+                cls += " current"
+        elif kind == "text":
             body = self.spans(p)
         elif kind == "select" and role == "project-runs":
             choices = self.v.rows(k, descend=False)
@@ -308,7 +339,7 @@ class Report:
                     "div",
                     "tab active" if i["id"] == p.get("active") else "tab",
                     text(i),
-                    self.action(ev),
+                    self.action(ev) + f' data-tab="{text(i["id"])}"',
                 )
         elif kind == "stats":
             for i in p["items"]:
@@ -335,6 +366,8 @@ class Report:
         elif kind == "table" and p.get("cols"):
             return self.table(k, p)
         elif kind == "card":
+            if role == "request-detail" and p.get("head") == "No request selected":
+                return ""
             head = tag(
                 "div",
                 "row",

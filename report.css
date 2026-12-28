@@ -691,3 +691,20 @@ th:not(.grow) {
 @container (width < 100px) {
  .tile .file {font-family:var(--eld-font-sans);font-size:12px}
 }
+.output {padding:10px 12px;white-space:pre-wrap;}
+.section-control {font-weight:500;}
+.section-control > .row {flex:1}
+.help-body {display:grid;grid-template-columns:minmax(160px,25%) 1fr;align-items:start;gap:22px}
+.help-body > .scroll,.help-doc {max-height:calc(100vh - 150px)}
+.help-nav-section {gap:5px}
+.item {padding:4px 6px}
+.item.current {color:var(--primary-emphasis);background:var(--primary-soft)}
+.help-page .text {line-height:1.65}
+.server-shell .scroll {max-height:38vh}
+.server-shell td {padding-block:4px}
+@media(max-width:580px){
+ .help-body {grid-template-columns:1fr;}
+ .help-body > .scroll:first-child {max-height:18vh}
+ .stats {column-gap:12px}
+ .stat b {font-size:22px}
+}

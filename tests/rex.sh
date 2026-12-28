@@ -2,6 +2,8 @@
 # Smoke-test an isolated server without installing the plugin in the user's config.
 set -eu
 dir=$(mktemp -d /tmp/elide-rex.XXXXXXXX)
+# This smoke test asserts the terminal cell stream. Pixel frames are tested by test-graphics.
+export ELIDE_REX_GRAPHICS=0
 export PATH="$PWD:$PATH"
 unset REX_BLOCK REX_CLIENT REX_SERVER
 cp plugin.lua "$dir/init.lua"

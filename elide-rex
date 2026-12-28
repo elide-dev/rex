@@ -56,7 +56,7 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
     python = graphics / "bin/python3"
     if (
         not BUNDLED
-        and mode in ("tests", "debug", "trace")
+        and mode not in ("broker", "tool", "summary", "source", "edit", "link")
         and os.getenv("REX_BLOCK")
         and os.getenv("ELIDE_REX_GRAPHICS") != "0"
         and all(os.isatty(i) for i in (0, 1, 2))
@@ -69,6 +69,12 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         os.execv(binary, [str(binary), *(rest or ["list"])])
     root = project()
     runtime = shutil.which(ELIDE)
+    # The native Serve dashboard shows requests, logs and metrics together.
+    # Only negotiate a TSP page when the caller explicitly requests one.
+    if mode == "serve" and not os.getenv("ELIDE_REX_SURFACE") and not any(
+        arg == "--surface" or arg.startswith("--surface=") for arg in rest
+    ):
+        os.execvp(runtime or ELIDE, [runtime or ELIDE, *args])
     tools = DIST.parent / "plugin" / "tools.lua"
     if mode == "edit":
         from editor import edit

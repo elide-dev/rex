@@ -382,6 +382,27 @@ class Layout:
             )
         ):
             return self.table(k, p, w)
+        if kind == "section" and p.get("head") in children:
+            head = p["head"]
+            children.remove(head)
+            lines = self.build(head, w - 2)
+            if p.get("collapsible"):
+                collapsed = self.v.collapsed(k)
+                lines = [
+                    [
+                        Span(
+                            "› " if collapsed else "⌄ ",
+                            "accent",
+                            event={"section": k},
+                            key=k,
+                        ),
+                        *line,
+                    ]
+                    for line in lines
+                ]
+                if collapsed:
+                    return lines
+            return lines + [line for child in children for line in self.build(child, w)]
         if kind == "code":
             return list(source_rows(k, p, w))
         if kind == "stats" and p.get("items") and self.height >= 30:
