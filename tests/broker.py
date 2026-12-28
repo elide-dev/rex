@@ -69,6 +69,19 @@ def main():
         size = struct.unpack('<I', connection.recv(4))[0]
         result = json.loads(connection.recv(size))
         assert not result['ok'], result
+      # The macOS listener is nonblocking. A worker must still read a split
+      # request and finish a reply larger than the Unix socket send buffer.
+      with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(5)
+        connection.connect(broker_socket)
+        payload = json.dumps({'op': 'x' * 32768}).encode()
+        connection.sendall(struct.pack('<I', len(payload)))
+        time.sleep(.05)
+        connection.sendall(payload)
+        time.sleep(.05)
+        with connection.makefile('rb') as reply:
+          size = struct.unpack('<I', reply.read(4))[0]
+          assert size > 8192 and not json.loads(reply.read(size))['ok']
       insecure = Path(directory) / 'insecure'
       insecure.mkdir(mode=0o755)
       result = subprocess.run([str(BINARY), 'request', str(insecure)], input='{"op":"ping"}',

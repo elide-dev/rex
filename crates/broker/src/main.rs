@@ -381,6 +381,9 @@ fn connection(
   serial: &AtomicUsize,
   projects: &Projects,
 ) -> Result<(), String> {
+  // macOS inherits O_NONBLOCK from the listener. A snapshot larger than
+  // the socket buffer would otherwise end at the first short write.
+  stream.set_nonblocking(false).map_err(err)?;
   stream.set_read_timeout(Some(Duration::from_secs(2))).map_err(err)?;
   stream.set_write_timeout(Some(Duration::from_secs(2))).map_err(err)?;
   let result = (|| {
