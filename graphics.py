@@ -20,6 +20,9 @@ def enabled():
     )
 
 
+ASSETS = Path(__file__).resolve().parent / "third_party/components"
+
+
 def stylesheet():
     """Read only local design assets. Standalone installs retain CSS fallbacks."""
     root = Path(__file__).resolve().parent
@@ -27,10 +30,9 @@ def stylesheet():
         os.getenv("ELIDE_REX_COMPONENTS", root.parent / "elide-components")
     )
     tokens = components / "packages/tokens"
-    source = tokens / "src/tokens.css"
-    css = source.read_text() if source.is_file() else ""
-    for name in ("inter", "instrument-sans", "jetbrains-mono"):
-        for parent in (tokens, components):
+    css = (ASSETS / "tokens.css").read_text()
+    for name in ("inter", "geist", "google-sans-flex", "jetbrains-mono"):
+        for parent in (root / ".dev/graphics/fonts", tokens, components):
             font = (
                 parent
                 / "node_modules/@fontsource-variable"
@@ -41,13 +43,16 @@ def stylesheet():
             if font.is_file():
                 family = {
                     "inter": "Inter",
-                    "instrument-sans": "Instrument Sans",
+                    "geist": "Geist",
+                    "google-sans-flex": "Google Sans Flex",
                     "jetbrains-mono": "JetBrains Mono",
                 }[name]
                 data = base64.b64encode(font.read_bytes()).decode()
                 css += f"@font-face{{font-family:'{family} Variable';font-weight:100 900;src:url(data:font/woff2;base64,{data}) format('woff2')}}"
                 break
-    return css + (root / "report.css").read_text()
+    return (
+        css + (root / "report.css").read_text() + (ASSETS / "coverage.css").read_text()
+    )
 
 
 def transmit(encoded, cols, rows, ident):
@@ -100,6 +105,7 @@ class Graphics:
                 """<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">"""
             )
             self.page.add_style_tag(content=stylesheet())
+            self.page.evaluate((ASSETS / "coverage.js").read_text())
             self.page.evaluate("""() => {
               const scheme = matchMedia('(prefers-color-scheme: dark)');
               const set = () => document.documentElement.dataset.theme = scheme.matches ? 'dark' : 'light';
@@ -148,6 +154,10 @@ class Graphics:
                 const active = old?.querySelector('.tab.active')?.textContent;
                 const top = old?.scrollTop || 0;
                 document.body.innerHTML = html;
+                for (const el of document.querySelectorAll('[data-fraction]')) {
+                  const mark = coverageMark(Number(el.dataset.fraction), {low: .5, high: .8});
+                  for (const [key, value] of Object.entries(mark)) el.style.setProperty(key, value);
+                }
                 const main = document.querySelector('main');
                 if (main.querySelector('.tab.active')?.textContent === active)
                   main.scrollTop = top;

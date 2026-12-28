@@ -97,6 +97,30 @@ class ReportTests(unittest.TestCase):
         g = Graphics()
         self.addCleanup(g.close)
         v = sample()
+        # Exercise the actual Elements color function and token stylesheet.
+        v.nodes["files"][1].update(
+            role="coverage-files",
+            rows=[
+                dict(
+                    id=str(i),
+                    cells=dict(file=f"module{i}.js", lines=f"{i} / 100", pct=f"{i}%"),
+                )
+                for i in (0, 25, 50, 80, 90, 100)
+            ],
+        )
+        with patch("graphics.pixels", return_value=(1652, 2044)):
+            g.draw(v, 73, 118)
+        marks = g.page.eval_on_selector_all(
+            ".eld-coverage-tile",
+            """els => els.map(e=>[
+            e.style.getPropertyValue('--eld-coverage-mix'),getComputedStyle(e).backgroundColor])""",
+        )
+        self.assertEqual(
+            [m[0] for m in marks],
+            ["0.00%", "50.00%", "0.00%", "65.00%", "82.50%", "100.00%"],
+        )
+        self.assertEqual(len(set(m[1] for m in marks)), 6)
+        v = sample()
         for theme in ["light", "dark"]:
             with patch.dict(os.environ, ELIDE_REX_THEME=""):
                 g.input(

@@ -1,0 +1,43 @@
+/* Coverage color (CoverageTreemap). A mark sets --eld-coverage to its covered
+ * fraction, 0 to 1; the color follows from the theme's --coverage-low,
+ * --coverage-partial and --coverage-met, so color-vision settings apply.
+ * Below --eld-coverage-low-at the color moves from low to partial; from there
+ * to --eld-coverage-high-at, from partial to met; above it, met.
+ * The blend runs through hue (red, amber, green) by default. Color-vision sets
+ * end in blue, where a hue blend from amber would pass through green, so they
+ * blend straight across. */
+/* Registered as a color, so marks compute it to a plain color once and the mixes below never nest. */
+@property --eld-coverage-ink {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+.eld-coverage {
+  --eld-coverage-low-at: .5;
+  --eld-coverage-high-at: .8;
+  --eld-coverage-fill: 34%;
+}
+/* The component sets each mark's two end colors and one percentage, so every color here is a single color-mix:
+ * nested mixes and relative colors have crashed WebKit's renderer. */
+.eld-coverage-mark {
+  --eld-coverage-ink: color-mix(in oklch, var(--eld-coverage-from, var(--coverage-low)), var(--eld-coverage-to, var(--coverage-partial)) var(--eld-coverage-mix, 0%));
+}
+:where([data-eld-color-vision], [data-chart-palette="accessible"]) .eld-coverage-mark {
+  --eld-coverage-ink: color-mix(in oklab, var(--eld-coverage-from, var(--coverage-low)), var(--eld-coverage-to, var(--coverage-partial)) var(--eld-coverage-mix, 0%));
+}
+.eld-coverage-ink { color: var(--eld-coverage-ink); }
+/* Text on a tile sits on a tint of its own color, so it leans toward the foreground: deeper in light, lighter in dark. */
+.eld-coverage-tile .eld-coverage-ink { color: color-mix(in oklab, var(--eld-coverage-ink), var(--foreground) 32%); }
+.eld-coverage-tile { background: color-mix(in oklab, var(--eld-coverage-ink) var(--eld-coverage-fill), var(--card)); }
+/* A bar is missed lines: red or amber below the gate, fading to neutral as a file meets it, never the good color. */
+.eld-coverage-bar { background: color-mix(in oklab, var(--eld-coverage-ink), var(--muted-foreground) var(--eld-coverage-settled, 0%)); }
+.eld-coverage-scale {
+  background: linear-gradient(to right in oklch, var(--coverage-low), var(--coverage-partial) calc(var(--eld-coverage-low-at) * 100%), var(--coverage-met) calc(var(--eld-coverage-high-at) * 100%));
+}
+:where([data-eld-color-vision], [data-chart-palette="accessible"]) .eld-coverage-scale {
+  background: linear-gradient(to right in oklab, var(--coverage-low), var(--coverage-partial) calc(var(--eld-coverage-low-at) * 100%), var(--coverage-met) calc(var(--eld-coverage-high-at) * 100%));
+}
+@media (forced-colors: active) {
+  .eld-coverage-tile { background: Canvas; border-color: CanvasText; }
+  .eld-coverage-bar { background: CanvasText; }
+}

@@ -1,6 +1,14 @@
 /* The checkout uses @elide/tokens. These low-specificity defaults keep
    detached builds legible when the private package isn't installed. */
 :where(html) {
+  --coverage-low: var(--signal-error-ink, #bb3629);
+  --coverage-partial: var(--signal-caution-ink, #86540c);
+  --coverage-met: var(--signal-improved-ink, #147542);
+  --positive: color-mix(
+    in oklab,
+    var(--coverage-met) 82%,
+    var(--muted-foreground)
+  );
   --eld-font-sans: Inter, -apple-system, Arial, sans-serif;
   --eld-font-display: "Instrument Sans", var(--eld-font-sans);
   --eld-font-mono: "JetBrains Mono", Menlo, monospace;
@@ -24,6 +32,9 @@
   );
 }
 :where(html[data-theme="dark"]) {
+  --coverage-met: var(--signal-improved-ink, oklch(86% 0.2 155));
+  --coverage-low: var(--signal-error-ink, oklch(78% 0.12 25));
+  --coverage-partial: var(--signal-caution-ink, oklch(84% 0.11 82));
   --background: #0a0a10;
   --foreground: #fcfbfe;
   --card: #0e0d15;
@@ -44,8 +55,8 @@ body {
   margin: 0;
 
   color: var(--foreground);
-  font: 14px/1.5 var(--eld-font-sans);
-  -webkit-font-smoothing: antialiased;
+  font: var(--eld-weight-data, 400) 13px/1.5 var(--eld-font-sans);
+
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -93,10 +104,10 @@ main > *,
 }
 .title,
 .stat b {
-  font-family: var(--eld-font-display);
+  font-family: var(--eld-font-sans);
 }
 .title {
-  font-weight: 650;
+  font-weight: 550;
   font-size: 20px;
   letter-spacing: -0.3px;
 }
@@ -142,11 +153,7 @@ pre,
   color: var(--primary-emphasis);
 }
 .success {
-  color: color-mix(
-    in oklab,
-    var(--success-emphasis) 54%,
-    var(--muted-foreground)
-  );
+  color: var(--positive);
 }
 .error,
 .danger {
@@ -211,11 +218,7 @@ pre,
   background: var(--warning-soft, #eab3081f);
 }
 .bar i.success {
-  background: color-mix(
-    in oklab,
-    var(--eld-success, #22c55e) 42%,
-    var(--muted-foreground)
-  );
+  background: var(--positive);
 }
 .bar i.error {
   background: var(--eld-danger, #ef4444);
@@ -242,10 +245,12 @@ pre,
 }
 .stat b {
   display: block;
-  font-size: 28px;
+  font-size: 26px;
+  font-family: var(--eld-font-headline, "Geist Variable", var(--eld-font-sans));
+  font-variant-numeric: proportional-nums;
   line-height: 1.4;
-  letter-spacing: -0.6px;
-  font-weight: 600;
+  letter-spacing: -0.5px;
+  font-weight: 500;
 }
 .sub {
   font-size: 12px;
@@ -344,7 +349,7 @@ tr.current {
 }
 pre {
   margin: 0;
-  border-radius: 8px;
+  border-radius: 3px;
   padding: 9px 0;
   background: var(--code-background, #141419);
   color: var(--code-syntax-default, #d4d4d4);
@@ -545,4 +550,123 @@ th:not(.grow) {
 .flame.chosen {
   background: color-mix(in oklab, currentColor 23%, transparent);
   font-weight: 600;
+}
+.value {
+  font-family: var(
+    --eld-font-value,
+    "Google Sans Flex Variable",
+    var(--eld-font-sans)
+  );
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: var(--eld-value-features, "zero" 0);
+}
+.unit {
+  font: 400 12px var(--eld-font-sans);
+  color: var(--muted-foreground);
+  margin-left: 1px;
+}
+.stat .unit {
+  font-size: 16px;
+}
+.identifier,
+.file {
+  font: 13px/1.5 var(--eld-font-mono);
+}
+.coverage-list {
+  gap: 10px;
+}
+.map-grid {
+  display: grid;
+  grid-template-columns: 1.18fr 1fr;
+  gap: 16px;
+}
+.treemap {
+  position: relative;
+  height: clamp(235px, 34vh, 420px);
+}
+.tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  overflow: hidden;
+  clip-path: inset(1px round 3px);
+
+}
+.tile .file {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tile .unit { color: inherit; }
+.scale {
+  display: block;
+  width: 88px;
+  height: 6px;
+  border-radius: 3px;
+}
+.outcomes {
+  display: flex;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 3px;
+  height: 9px;
+}
+.segment {
+  flex: 1;
+  background: var(--muted-foreground);
+}
+.segment.success {
+  background: var(--positive);
+}
+.segment.error,
+.segment.warning,
+.test-controls .bar i.error {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--coverage-partial) 0 2px,
+    transparent 2px 4px
+  );
+}
+.test-list .error,
+.test-stats .error,
+.test-detail .error,
+.coverage-stats .error {
+  color: var(--coverage-partial);
+}
+.test-detail .badge.error {
+  background: var(--warning-soft, #eab3081f);
+}
+.test-list td,
+.coverage-list td {
+  border-bottom: 1px solid var(--border);
+}
+.test-detail dl {
+  display: flex;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+.coverage-detail,
+.test-detail {
+  margin-top: 6px;
+}
+.coverage-detail > .head,
+.test-detail > .head {
+  font-family: var(--eld-font-mono);
+}
+@media (max-width: 640px) {
+  .map-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+@media (max-height: 540px) {
+  .treemap {
+    height: 194px;
+  }
+  .col {
+    gap: 8px;
+  }
 }

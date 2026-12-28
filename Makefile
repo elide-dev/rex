@@ -12,6 +12,7 @@ ifeq ($(shell uname -sm),Darwin arm64)
 endif
 .PHONY: graphics test-graphics
 graphics:
+	npm install --prefix .dev/graphics/fonts --ignore-scripts --no-audit --no-fund @fontsource-variable/geist@5.3.1 @fontsource-variable/google-sans-flex@5.3.5 @fontsource-variable/inter@5.3.2 @fontsource-variable/jetbrains-mono@5.3.1
 	python3 -m venv .dev/graphics
 	.dev/graphics/bin/python3 -m pip install playwright==1.66.0 pypng==0.20220715.0 websockets==17.0
 	.dev/graphics/bin/python3 -m playwright install --only-shell chromium

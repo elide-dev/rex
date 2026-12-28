@@ -1,6 +1,7 @@
 """Turn trusted TSP structure into a local report. Guest strings are text only."""
 
 from html import escape
+import re
 from rendering import label, clean, syntax
 
 
@@ -46,6 +47,75 @@ def code(p):
     return tag("pre", "", out)
 
 
+def partition(items, x=0, y=0, w=100, h=100):
+    """Binary treemap. Split the longer axis close to half the measured lines."""
+    if not items:
+        return
+    if len(items) == 1:
+        yield items[0], x, y, w, h
+        return
+    total = sum(i[0] for i in items)
+    n = 1
+    size = items[0][0]
+    while n < len(items) - 1 and abs(total - 2 * (size + items[n][0])) < abs(
+        total - 2 * size
+    ):
+        size += items[n][0]
+        n += 1
+    if w * 2 >= h:
+        cut = w * size / total
+        yield from partition(items[:n], x, y, cut, h)
+        yield from partition(items[n:], x + cut, y, w - cut, h)
+    else:
+        cut = h * size / total
+        yield from partition(items[:n], x, y, w, cut)
+        yield from partition(items[n:], x, y + cut, w, h - cut)
+
+
+def quantity(value):
+    m = re.fullmatch(r"([0-9.,]+)\s*(%|ms|s|µs)", label(value))
+    if not m:
+        return text(value)
+    return text(m[1]) + tag("small", "unit", text(m[2]))
+
+
+def coverage_map(rows):
+    files = []
+    for r, attr in rows:
+        cells = r["cells"]
+        match = re.fullmatch(r"(\d+)\s*/\s*(\d+)", label(cells.get("lines")))
+        if not match:
+            continue
+        covered, total = map(int, match.groups())
+        if total and 0 <= covered <= total:
+            files.append((total, covered, cells, attr))
+    if not files:
+        return ""
+    tiles = []
+    for (total, covered, cells, attr), x, y, w, h in partition(
+        sorted(files, key=lambda i: -i[0])
+    ):
+        fraction = covered / total
+        style = f"left:{x:.5f}%;top:{y:.5f}%;width:{w:.5f}%;height:{h:.5f}%"
+        attr += f' data-fraction="{fraction}"'
+        tile = tag("span", "file", text(cells["file"]))
+        if covered < total:
+            tile += tag(
+                "span",
+                "value eld-coverage-ink" if fraction < 0.8 else "value",
+                quantity(cells["pct"]),
+            )
+        tiles.append(
+            tag(
+                "div",
+                "tile eld-coverage-mark eld-coverage-tile",
+                tile,
+                attr + f' style="{style}"',
+            )
+        )
+    return tag("div", "treemap", "".join(tiles))
+
+
 class Report:
     def __init__(self, view):
         self.v = view
@@ -85,6 +155,15 @@ class Report:
         ):
             cols.append(dict(id="lines", head="Lines", align="end"))
 
+        coverage = p.get("role") == "coverage-files"
+        tests = any(c["id"] == "status" for c in cols) and any(
+            c["id"] == "name" for c in cols
+        )
+        if tests:
+            cols = [c for c in cols if c["id"] != "share"]
+        if coverage:
+            cols = [c for c in cols if c["id"] != "meter"]
+
         def cells(r):
             out = ""
             for c in cols:
@@ -94,23 +173,63 @@ class Report:
                 if r is not None and c.get("mono"):
                     cls += "mono"
                 value = c.get("head", "") if r is None else r["cells"].get(c["id"], "")
-                out += tag("th" if r is None else "td", cls, self.spans(value))
+                content = self.spans(value)
+                if r and c["id"] in ("pct", "duration", "lines", "branches"):
+                    cls = "value end"
+                    content = quantity(value)
+                if r and c["id"] in ("name", "file", "frame"):
+                    cls += " identifier"
+                out += tag("th" if r is None else "td", cls, content)
             return out
 
         rows = tag("thead", "", tag("tr", "", cells(None)))
+        entries = []
+        segments = []
         for r in p.get("rows", []):
             ev = dict(ev="select", id=k, item=r["id"])
+            attr = self.action(ev)
+            entries.append((r, attr))
+            if tests:
+                status = r["cells"].get("status")
+                tone = (
+                    token(status[0].get("s"))
+                    if isinstance(status, list)
+                    and status
+                    and isinstance(status[0], dict)
+                    else ""
+                )
+                segments.append(tag("div", "segment " + tone, "", attr))
             rows += tag(
                 "tr",
                 "current" if r["id"] == p.get("selected") else "",
                 cells(r),
-                self.action(ev),
+                attr,
             )
-        return tag(
+        table = tag(
             "div",
             "scroll",
             tag("table", "", rows) if p.get("rows") else text(p.get("empty")),
         )
+
+        if coverage and entries:
+            title = tag(
+                "div",
+                "row between",
+                tag("span", "strong", "Line coverage by file")
+                + tag(
+                    "span",
+                    "row muted",
+                    "0" + tag("i", "scale eld-coverage-scale", "") + "100%",
+                ),
+            )
+            return tag(
+                "div",
+                "eld-coverage",
+                title + tag("div", "map-grid", coverage_map(entries) + table),
+            )
+        if segments:
+            return tag("div", "outcomes", "".join(segments)) + table
+        return table
 
     def node(self, k):
         kind, p = self.v.nodes[k]
@@ -175,7 +294,7 @@ class Report:
                     "div",
                     "stat",
                     tag("span", "muted", text(i["label"]))
-                    + tag("b", token(i.get("tone")), text(i["value"]))
+                    + tag("b", token(i.get("tone")), quantity(i["value"]))
                     + tag("div", "sub", text(i.get("sub"))),
                 )
         elif kind == "kv":
@@ -208,8 +327,16 @@ class Report:
         elif kind not in ("col", "row", "buttons", "scroll", "icon"):
             for _, value, event in self.v.rows(k, descend=False):
                 body += tag("div", "text", text(value), self.action(event))
-        if role in ("coverage-layout", "test-layout") or p.get("key") == "frames-split":
+        if p.get("key") == "frames-split":
             cls += " split"
+        if role in ("test-layout", "coverage-layout"):
+            cls = "col " + role
+        if role == "test-layout" and any(
+            self.v.nodes[i][1].get("role") == "test-diagnostics"
+            for j in children
+            for i in self.v.children.get(j, [])
+        ):
+            children.sort(key=lambda j: self.v.nodes[j][1].get("role") != "test-detail")
         return tag("div", cls, body + "".join(self.node(i) for i in children), attr)
 
     def html(self):
