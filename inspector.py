@@ -13,7 +13,7 @@ import textwrap
 
 from layout import DIST, LAUNCHER
 from project import source
-from surface import clean, clipped
+from rendering import clean, clipped
 
 BROKER = DIST / "elide-rex-broker"
 MAX_SOURCE = 2 << 20

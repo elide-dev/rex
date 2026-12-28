@@ -11,7 +11,7 @@ import sys
 import termios
 import tty
 
-from surface import clean, clipped
+from rendering import clean, clipped
 
 
 def endpoint(text):
