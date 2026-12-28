@@ -181,7 +181,12 @@ local function draw(self, screen)
   put(2, 1, "Serve", bold)
   put(10, 1, self.address, plain, w - 23)
   put(w - 11, 1, self.status, self.status == "Failed" and fail or bold)
-  local y = 3
+  if self.owner == "agent" then
+    put(2, 2, "MCP agent navigating  ·  Esc to take control", focus)
+  elseif self.owner == "pending" then
+    put(2, 2, "MCP navigation requested  ·  A allow  ·  Esc decline", warn)
+  end
+  local y = self.client and 4 or 3
   local function chart(top, title, data)
     local rows = math.min(4, math.max(1, math.floor((h - 12) / 2)))
     put(right, top, title, dim)
@@ -296,13 +301,77 @@ local function key(self, event)
   end
   self:redraw()
 end
+-- Navigation is leased to one client. No remote operation starts, stops or
+-- restarts a server. Local interaction revokes the lease before acting.
+local function ownership(self, state, client)
+  self.owner = state
+  self.client = client
+  self.expires = client and rex.time.now() + 30 or nil
+  self.revision = self.revision + 1
+  self:emit("control", { owner = state, revision = tostring(self.revision) })
+  self:redraw()
+end
+local function expire(self)
+  if self.expires and rex.time.now() >= self.expires then
+    ownership(self, "user")
+  end
+end
+local function control(self, args)
+  expire(self)
+  local client, op = args.client, args.operation
+  local ok = false
+  if client == "" or #client > 80 then
+    return { ok = false }
+  end
+  if op == "status" then
+    ok = true
+  elseif op == "request" and not self.client then
+    ownership(self, "pending", client)
+    ok = true
+  elseif self.client == client then
+    if op == "release" then
+      ownership(self, "user")
+      ok = true
+    elseif self.owner == "agent" and (op == "next" or op == "previous" or op == "logs" or op == "live") then
+      key(self, { key = ({ next = "j", previous = "k", logs = "tab", live = "escape" })[op] })
+      self.expires = rex.time.now() + 30
+      ok = true
+    end
+  end
+  return {
+    ok = ok,
+    owner = self.owner,
+    yours = self.client == client,
+    revision = self.revision,
+    status = self.status,
+    requests = self.count,
+    errors = self.errors,
+    rps = self.rate,
+    selected = self.selected,
+    focus = self.logsFocused and "logs" or "requests",
+  }
+end
+local function localKey(self, event)
+  expire(self)
+  if self.owner == "pending" and event.key == "a" then
+    ownership(self, "agent", self.client)
+    return
+  end
+  if self.client then
+    ownership(self, "user")
+  end
+  key(self, event)
+end
 rex.block_type({
+  methods = { navigation = { args = { client = "string", operation = "string" }, run = control } },
+  events = { control = { owner = "string", revision = "string" } },
   name = "dev.elide.serve",
   title = "Elide Serve",
   options = { dir = "string", port = "string" },
   create = function(self)
     self.requests, self.logs, self.history = {}, {}, {}
     self.count, self.errors, self.tick, self.rate, self.logOffset = 0, 0, 0, 0, 0
+    self.owner, self.revision = "user", 0
     self.address = ""
     start(self)
     self:every(0.1, function()
@@ -312,6 +381,7 @@ rex.block_type({
       end
     end)
     self:every(1, function()
+      expire(self)
       if self.proc then
         self.rate = self.tick
         self.tick = 0
@@ -327,5 +397,5 @@ rex.block_type({
     end
   end,
   draw = draw,
-  key = key,
+  key = localKey,
 })

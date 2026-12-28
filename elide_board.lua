@@ -271,5 +271,5 @@ rex.block_type({
   key = press,
 })
 
--- Both native blocks share the dev.elide plugin process.
+-- Load the native dashboard and its navigation methods in the dev.elide plugin.
 require("elide_serve")

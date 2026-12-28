@@ -101,6 +101,18 @@ if isolated_rex block types | grep -q dev.elide.serve; then
   isolated_rex send -b "$dashboard" k
   sleep .5
   isolated_rex capture -b "$dashboard" --trim | grep -E '→ +GET +/missing +404'
+  navigate() {
+    isolated_rex block call -b "$dashboard" navigation "$(jq -nc --arg op "$1" --arg client "${2:-one}" '{operation:$op,client:$client}')"
+  }
+  navigate request | jq -e '.owner=="pending"' >/dev/null
+  navigate next | jq -e '.ok==false' >/dev/null
+  isolated_rex send -b "$dashboard" a
+  sleep .3
+  navigate previous two | jq -e '.ok==false' >/dev/null
+  navigate previous | jq -e '.ok and .owner=="agent"' >/dev/null
+  isolated_rex send -b "$dashboard" j
+  sleep .3
+  navigate next | jq -e '.ok==false and .owner=="user"' >/dev/null
   isolated_rex send -b "$dashboard" s
   for attempt in {1..40}; do
     if isolated_rex capture -b "$dashboard" --trim | grep -q Stopped; then break; fi
