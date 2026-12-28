@@ -498,3 +498,24 @@ th:not(.grow) {
     padding: 10px;
   }
 }
+.picker {
+  position: relative;
+}
+.choices {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 1;
+  width: max-content;
+  max-width: 75vw;
+  background: var(--popover, var(--card));
+  border: 1px solid var(--border);
+  border-radius: var(--eld-radius-md, 6px);
+  padding: 4px;
+  box-shadow: 0 8px 22px #0002;
+}
+.option {
+  padding: 6px 10px;
+  font-size: 13px;
+  white-space: pre-wrap;
+}

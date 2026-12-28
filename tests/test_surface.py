@@ -217,3 +217,32 @@ class LayoutTests(unittest.TestCase):
         self.assertTrue(all(width(r) == 15 for r in rows))
         self.assertEqual(rows[1][0].bg, "pending")
         self.assertIn("35", rows[-1][0].text)
+
+    def test_run_picker_change(self):
+        v = View()
+        v.sf = "s"
+        v.add(
+            dict(
+                k="select",
+                id="runs",
+                p=dict(
+                    label="Run",
+                    role="project-runs",
+                    value="a",
+                    options=[
+                        dict(value="a", label="One"),
+                        dict(value="b", label="Two"),
+                    ],
+                ),
+            ),
+            "s",
+            None,
+        )
+        v.render(16, 70)
+        v.input(b"\x0e", 16)
+        self.assertFalse(v.input(b"\r", 16))
+        v.render(16, 70)
+        v.input(b"\033[B", 16)
+        v.input(b"\033[B", 16)
+        self.assertIn(b'"value":"b"', v.input(b"\r", 16))
+        self.assertIsNone(v.menu)

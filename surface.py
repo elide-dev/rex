@@ -129,6 +129,7 @@ class View:
         self.lines = []
         self.cursor = None
         self.notice = ""
+        self.menu = None
         self.chunks = bytearray()
         self.follow_editor = True
 
@@ -259,17 +260,20 @@ class View:
                 (label(opt) for opt in options if opt.get("value") == p.get("value")),
                 label(p.get("value")),
             )
-            yield key, f"{text}  ·  {current}", None
-            if p.get("open"):
+            local = p.get("role") == "project-runs"
+            yield key, f"{text}  ·  {current}", {"menu": key} if local else None
+            if p.get("open") or self.menu == key:
                 for opt in options:
-                    active = opt.get("value") == p.get("active")
+                    active = opt.get("value") == p.get("active", p.get("value"))
                     hint = label(opt.get("detail"))
                     yield (
                         key,
                         ("  › " if active else "    ")
                         + label(opt)
                         + ("   " + hint if hint else ""),
-                        None,
+                        dict(ev="change", id=key, value=opt["value"])
+                        if local
+                        else None,
                     )
             return
         if kind == "button":
@@ -391,7 +395,7 @@ class View:
             events = [s.event for s in line if s.event]
             for ev in events or [None]:
                 if ev:
-                    ident = tuple(ev.items())
+                    ident = json.dumps(ev, sort_keys=True)
                     if ident in seen:
                         continue
                     seen.add(ident)
@@ -452,6 +456,10 @@ class View:
     def activate(self, event, follow):
         self.cursor = None
         self.notice = ""
+        if "menu" in event:
+            self.menu = event["menu"] if self.menu != event["menu"] else None
+            return b""
+        self.menu = None
         if "href" not in event:
             return packet(b"e", sf=self.sf, **event)
         if follow:
@@ -463,6 +471,23 @@ class View:
 
     def input(self, data, height, follow=None):
         self.notice = ""
+        if self.menu:
+            if data == b"\x1b":
+                self.menu = self.cursor = None
+                return b""
+            if data in (b"\033[A", b"\033[B"):
+                choices = [
+                    i
+                    for i, (_, ev) in enumerate(self.lines)
+                    if ev and ev.get("ev") == "change" and ev.get("id") == self.menu
+                ]
+                if choices:
+                    i = choices.index(self.cursor) if self.cursor in choices else -1
+                    self.cursor = choices[
+                        (i + (1 if data.endswith(b"B") or i == -1 else -1))
+                        % len(choices)
+                    ]
+                return b""
         if data == b"\x0f":
             links = [
                 ev["href"]

@@ -122,6 +122,17 @@ class Report:
         body = attr = ""
         if kind == "text":
             body = self.spans(p)
+        elif kind == "select" and role == "project-runs":
+            choices = self.v.rows(k, descend=False)
+            _, summary, ev = next(choices)
+            body = tag("div", "select", text(summary) + "　⌄", self.action(ev))
+            options = "".join(
+                tag("div", "option", text(t), self.action(event))
+                for _, t, event in choices
+            )
+            if options:
+                body += tag("div", "choices scroll", options)
+            cls = "picker"
         elif kind == "button":
             ev = next(self.v.rows(k, descend=False))[2]
             attr = self.action(ev)
