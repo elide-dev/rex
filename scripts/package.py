@@ -80,6 +80,7 @@ def package_release(work, args):
     for name in [
         "plugin.lua",
         "elide_board.lua",
+        "elide_serve.lua",
         "plugin/tools.lua",
         "plugin/lib/links.luau",
         "plugin/lib/diagnostics.luau",

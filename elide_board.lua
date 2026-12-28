@@ -114,7 +114,10 @@ local function split(self, args)
     side = "after",
     ratio = 0.65,
     focus = true,
-    layout = rex.layout.block({
+    layout = args[1] == "serve" and rex.layout.block({
+      flavor = "dev.elide.serve",
+      options = { dir = self.summary and self.summary.root or self.options.dir, port = "8080" },
+    }) or rex.layout.block({
       flavor = "com.superlogical.terminal.shell",
       options = {
         cwd = self.summary and self.summary.root or self.options.dir,
@@ -267,3 +270,6 @@ rex.block_type({
   draw = draw,
   key = press,
 })
+
+-- Both native blocks share the dev.elide plugin process.
+require("elide_serve")

@@ -55,6 +55,17 @@ local function launch(item)
   if not dir or dir == "" then
     return
   end
+  if item[1] == "serve" and rex.plugin and rex.block_id then
+    return rex.session.new_split({
+      session_id = rex.session_id,
+      anchor_id = rex.block_id,
+      direction = "horizontal",
+      side = "after",
+      ratio = 0.55,
+      focus = true,
+      layout = rex.layout.block({ flavor = "dev.elide.serve", options = { dir = dir, port = "8080" } }),
+    })
+  end
   local command = { launcher, item[1], item[3] }
   if item[1] == "files" or item[1] == "results" or item[1] == "timeline" or item[1]:match("^devices_") then
     command[2] = "browse"

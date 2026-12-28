@@ -7,7 +7,7 @@ export ELIDE_REX_GRAPHICS=0
 export PATH="$PWD:$PATH"
 unset REX_BLOCK REX_CLIENT REX_SERVER
 cp plugin.lua "$dir/init.lua"
-cp elide_board.lua "$dir/"
+cp elide_board.lua elide_serve.lua "$dir/"
 rex server run --config "$dir/init.lua" --listen "unix://$dir/rex.sock" --state-dir "$dir" >"$dir/log" 2>&1 &
 server=$!
 cleanup() {
@@ -84,3 +84,36 @@ isolated_rex send-key -b "$files" Enter
 await_picker '1 match   page'
 isolated_rex send-key -b "$files" Enter
 await_picker '1:1  calc.test.mjs'
+
+# Exercise the real JSON event stream and block lifecycle without sharing a port.
+if isolated_rex block types | grep -q dev.elide.serve; then
+  mkdir "$dir/public"
+  echo "Elide demo" > "$dir/public/index.html"
+  port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  dashboard=$(isolated_rex block new -s "$session" dev.elide.serve "$(jq -nc --arg dir "$dir/public" --arg port "$port" '{dir:$dir,port:$port}')")
+  base="http://127.0.0.1:$port"
+  for attempt in {1..40}; do
+    if curl -sf "$base/" | grep -q 'Elide demo'; then break; fi
+    sleep .1
+  done
+  test "$(curl -s -o /dev/null -w '%{http_code}' "$base/missing")" = 404
+  sleep .5
+  isolated_rex send -b "$dashboard" k
+  sleep .5
+  isolated_rex capture -b "$dashboard" --trim | grep -E '→ +GET +/missing +404'
+  isolated_rex send -b "$dashboard" s
+  for attempt in {1..40}; do
+    if isolated_rex capture -b "$dashboard" --trim | grep -q Stopped; then break; fi
+    sleep .1
+  done
+  isolated_rex capture -b "$dashboard" --trim | grep Stopped
+  isolated_rex send -b "$dashboard" r
+  for attempt in {1..40}; do
+    if curl -sf "$base/" | grep -q 'Elide demo'; then break; fi
+    sleep .1
+  done
+  curl -sf "$base/" | grep 'Elide demo'
+  isolated_rex block close "$dashboard"
+  sleep .5
+  if curl -s "$base/"; then exit 1; fi
+fi

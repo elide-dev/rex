@@ -37,6 +37,7 @@ def install(root, config, base, command, remove=False, reload=True):
     modules = {
         config.parent / "elide_actions.lua": "plugin.lua",
         config.parent / "elide_board.lua": "elide_board.lua",
+        config.parent / "elide_serve.lua": "elide_serve.lua",
     }
     if config in modules or config.is_symlink():
         raise ValueError("Set REX_CONFIG to the real path of your Rex configuration")
