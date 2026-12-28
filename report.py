@@ -102,7 +102,25 @@ def code(p):
 
 
 def article(p, action):
+    html, links = markdown(label(p))
+
+    # Only generated tags match. Markdown HTML is disabled and code is escaped.
+    def bind(match):
+        return '<span class="doc-link" ' + action({"href": links[int(match[1])]}) + ">"
+
+    return (
+        re.sub(r'<span class="doc-link" data-ref="(\d+)">', bind, html)
+        if links
+        else html
+    )
+
+
+@lru_cache(maxsize=4)
+def markdown(source):
+    """Reuse parsed articles across scroll and focus changes. Event IDs are frame-local."""
     from markdown_it import MarkdownIt
+
+    links = []
 
     def fence(src, lang, attrs):
         return "\n".join(highlight(src, lang, ""))
@@ -111,13 +129,16 @@ def article(p, action):
 
     def link(tokens, idx, *_):
         href = tokens[idx].attrGet("href") or ""
-        attrs = action({"href": href}) if href.startswith("elide://help?") else ""
+        attrs = ""
+        if href.startswith("elide://help?"):
+            attrs = f'data-ref="{len(links)}"'
+            links.append(href)
         return f'<span class="doc-link" {attrs}>'
 
     md.renderer.rules["link_open"] = link
     md.renderer.rules["link_close"] = lambda *_: "</span>"
     md.renderer.rules["image"] = lambda tokens, i, *_: text(tokens[i].content)
-    return md.render(label(p))
+    return md.render(source), tuple(links)
 
 
 def partition(items, x=0, y=0, w=100, h=100):

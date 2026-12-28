@@ -30,6 +30,20 @@ const x = '<script>';
         self.assertNotIn("<script", html)
         self.assertNotIn("href=", html)
 
+    @unittest.skipUnless(find_spec("markdown_it"), "optional Markdown renderer")
+    def test_cached_article_rebinds_actions(self):
+        p = {"text": "[Project](elide://help?topic=project)"}
+        for n in (3, 8):
+            actions = []
+
+            def bind(event):
+                actions.append(event)
+                return f'data-id="{n}"'
+
+            html = article(p, bind)
+            self.assertIn(f'data-id="{n}"', html)
+            self.assertEqual(actions, [{"href": "elide://help?topic=project"}])
+
     def test_help_section(self):
         v = View()
         v.sf = "root"
