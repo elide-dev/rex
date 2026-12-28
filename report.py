@@ -1,6 +1,7 @@
 """Turn trusted TSP structure into a local report. Guest strings are text only."""
 
 from html import escape
+from functools import lru_cache
 import re
 from rendering import label, clean, syntax
 
@@ -29,12 +30,61 @@ def bar(p):
     return tag("div", "bar", inside)
 
 
+@lru_cache(maxsize=12)
+def highlight(source, lang, path):
+    """Lex the entire excerpt to preserve multiline strings and comments."""
+    lines = source.splitlines()
+    if (lang or path) and len(source) < 64000:
+        try:
+            from pygments.lexers import get_lexer_by_name, get_lexer_for_filename
+            from pygments.token import Name, Keyword, String, Number, Comment
+            from pygments.util import ClassNotFound
+        except ImportError:
+            pass
+        else:
+            try:
+                lexer = (
+                    get_lexer_by_name(lang) if lang else get_lexer_for_filename(path)
+                )
+            except ClassNotFound:
+                pass
+            else:
+                groups = (
+                    (Comment, "muted"),
+                    (Keyword, "violet"),
+                    (String, "success"),
+                    (Number, "pending"),
+                    (Name.Function, "accent"),
+                    (Name.Class, "type"),
+                    (Name.Builtin, "type"),
+                    (Name, "variable"),
+                )
+                out = [""]
+                for _, kind, value in lexer.get_tokens_unprocessed(source):
+                    tone = next(
+                        (tone for group, tone in groups if kind in group), "base"
+                    )
+                    for index, part in enumerate(value.split("\n")):
+                        if index:
+                            out.append("")
+                        if part:
+                            out[-1] += tag("span", tone, text(part))
+                return out[: len(lines)]
+    return [
+        "".join(tag("span", s.fg, text(s.text)) for s in syntax(line, "code"))
+        for line in lines
+    ]
+
+
 def code(p):
     marks = {m["line"]: m.get("tone") for m in p.get("marks", []) if "line" in m}
     out = ""
-    for n, line in enumerate(
-        label(p).expandtabs(4).splitlines(), int(p.get("start", 1))
-    ):
+    contents = highlight(
+        label(p).expandtabs(4).replace("\r\n", "\n"),
+        label(p.get("lang")),
+        label(p.get("path")),
+    )
+    for n, content in enumerate(contents, int(p.get("start", 1))):
         tone = marks.get(n, "muted")
         bg = {"success": "hit", "pending": "stop", "error": "miss"}.get(tone, "")
         gutter = (
@@ -42,7 +92,6 @@ def code(p):
             if p.get("numbers")
             else ""
         )
-        content = "".join(tag("span", s.fg, text(s.text)) for s in syntax(line, "code"))
         out += tag("div", "line " + bg, gutter + tag("span", "", content or " "))
     return tag("pre", "", out)
 
@@ -73,7 +122,7 @@ def partition(items, x=0, y=0, w=100, h=100):
 
 
 def quantity(value):
-    m = re.fullmatch(r"([0-9.,]+)\s*(%|ms|s|µs)", label(value))
+    m = re.fullmatch(r"([+]?[0-9.,]+)\s*(%|ms|s|µs)", label(value))
     if not m:
         return text(value)
     return text(m[1]) + tag("small", "unit", text(m[2]))
@@ -182,6 +231,18 @@ class Report:
                 if r and c["id"] in ("pct", "duration", "lines", "branches"):
                     cls = "value end"
                     content = quantity(value)
+                if tests and c["id"] == "status" and r:
+                    status = label(value)
+                    symbol = {"Passed": "✓", "Failed": "×", "Skipped": "–"}.get(
+                        status, ""
+                    )
+                    content = tag(
+                        "span",
+                        "error" if status == "Failed" else "muted",
+                        symbol + " " + text(status),
+                    )
+                if tests and c["id"] == "file":
+                    cls += " result-file"
                 if r and c["id"] in ("name", "file", "frame"):
                     cls += " identifier"
                 out += tag("th" if r is None else "td", cls, content)
@@ -189,21 +250,10 @@ class Report:
 
         rows = tag("thead", "", tag("tr", "", cells(None)))
         entries = []
-        segments = []
         for r in p.get("rows", []):
             ev = dict(ev="select", id=k, item=r["id"])
             attr = self.action(ev)
             entries.append((r, attr))
-            if tests:
-                status = r["cells"].get("status")
-                tone = (
-                    token(status[0].get("s"))
-                    if isinstance(status, list)
-                    and status
-                    and isinstance(status[0], dict)
-                    else ""
-                )
-                segments.append(tag("div", "segment " + tone, "", attr))
             rows += tag(
                 "tr",
                 "current" if r["id"] == p.get("selected") else "",
@@ -242,9 +292,103 @@ class Report:
             return tag(
                 "div", "eld-coverage", title + (table if self.v.file_list else chart)
             )
-        if segments:
-            return tag("div", "outcomes", "".join(segments)) + table
         return table
+
+    def output(self, reports, children):
+        from run_output import artifacts, choices, contents, outcomes, timeline
+
+        files = artifacts(self.v.nodes[reports][1])
+        if not files:
+            return "".join(self.node(i) for i in children)
+        active = self.v.output if self.v.output in files else "overview"
+        controls = "".join(
+            tag(
+                "span",
+                "report-choice" + (" chosen" if name == active else ""),
+                title,
+                self.action({"report": name}),
+            )
+            for title, name in choices(files)
+        )
+        toolbar = tag("div", "row output-tools", controls)
+        if active != "overview":
+            try:
+                raw = contents(files[active])
+                if active == "coverage.json":
+                    import json
+
+                    raw = json.dumps(json.loads(raw), ensure_ascii=False, indent=2)
+                if active in ("progress.log", "coverage.json") and len(raw) < 64000:
+                    detail = tag(
+                        "pre", "output syntax", "\n".join(highlight(raw, "json", ""))
+                    )
+                else:
+                    detail = tag("pre", "output", text(raw))
+            except (OSError, ValueError, RecursionError):
+                detail = tag(
+                    "div",
+                    "muted",
+                    "Preview unavailable. Reports must be UTF-8 text up to 2 MiB.",
+                )
+            return toolbar + tag("div", "scroll report-preview", detail)
+        console = "".join(
+            self.node(i)
+            for i in children
+            if i != reports and self.v.nodes[i][0] != "empty"
+        )
+        try:
+            spans = (
+                timeline(contents(files["progress.log"]))
+                if "progress.log" in files
+                else []
+            )
+        except (OSError, ValueError):
+            spans = []
+        if console:
+            console = tag("div", "console", tag("div", "strong", "Console") + console)
+        if not spans:
+            return toolbar + (
+                console or "".join(self.node(i) for i in children if i != reports)
+            )
+        rows = ""
+        results = {}
+        if (
+            "results.tap" in files
+            and files["results.tap"].parent == files["progress.log"].parent
+        ):
+            try:
+                results = outcomes(contents(files["results.tap"]))
+            except (OSError, ValueError):
+                pass
+        for offset, name, duration, outcome, step in spans[-200:]:
+            if step:
+                outcome = results.get(name) or outcome
+            status = "error" if outcome in ("failure", "Failed", "Aborted") else "muted"
+            rows += tag(
+                "tr",
+                "step" if step else "task",
+                tag("td", "value muted end", quantity(f"+{offset} ms"))
+                + tag("td", "grow", text(name))
+                + tag("td", status, text(outcome))
+                + tag(
+                    "td",
+                    "value end",
+                    quantity(f"{duration} ms") if duration is not None else "…",
+                ),
+            )
+        title = (
+            "Run activity" if len(spans) <= 200 else "Run activity · last 200 entries"
+        )
+        return (
+            toolbar
+            + console
+            + tag(
+                "div",
+                "activity",
+                tag("div", "strong", title)
+                + tag("div", "scroll", tag("table", "", rows)),
+            )
+        )
 
     def node(self, k):
         kind, p = self.v.nodes[k]
@@ -254,6 +398,30 @@ class Report:
         children = list(self.v.children.get(k, []))
         cls = token(kind) + " " + role
         body = attr = ""
+        if role == "run-output":
+            reports = next(
+                (i for i in children if self.v.nodes[i][1].get("key") == "reports"),
+                None,
+            )
+            if reports:
+                return tag("div", "col test-output", self.output(reports, children))
+        if role == "test-diagnostics":
+            trace = [i for i in children if self.v.nodes[i][0] == "code"]
+            if trace:
+                body = "".join(self.node(i) for i in children if i not in trace)
+                body += tag(
+                    "div",
+                    "trace-toggle muted",
+                    "⌄ Hide stack trace" if self.v.trace_open else "› Stack trace",
+                    self.action({"stack": True}),
+                )
+                if self.v.trace_open:
+                    body += "".join(
+                        tag("pre", "output", text(self.v.nodes[i][1])) for i in trace
+                    )
+                return tag("div", "col test-diagnostics", body)
+        if role == "test-list":
+            children = [i for i in children if self.v.nodes[i][1].get("key") != "about"]
         if kind == "section" and p.get("head") in children:
             head = p["head"]
             children.remove(head)
@@ -275,7 +443,7 @@ class Report:
             )
         elif kind in ("ansi", "log", "pre"):
             raw = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", label(p))
-            return tag("pre", "output", text(raw))
+            return tag("pre", "output", text(raw.strip("\n")))
         elif kind == "progress":
             body = tag("span", "muted", text(p.get("text"))) + bar(p)
         elif kind == "item":
@@ -351,6 +519,12 @@ class Report:
                     + tag("div", "sub", text(i.get("sub"))),
                 )
         elif kind == "kv":
+            if role == "test-duration":
+                return tag(
+                    "div",
+                    "test-facts muted",
+                    " · ".join(self.spans(i["v"]) for i in p["items"]),
+                )
             return tag(
                 "dl",
                 "",
@@ -373,6 +547,11 @@ class Report:
                 "row",
                 text(p.get("head")) + tag("span", "meta", text(p.get("meta"))),
             )
+            if role == "test-detail":
+                for i in children[:]:
+                    if self.v.nodes[i][1].get("role") == "test-actions":
+                        children.remove(i)
+                        head += self.node(i)
             if p.get("end") in children:
                 children.remove(p["end"])
                 head += self.node(p["end"])

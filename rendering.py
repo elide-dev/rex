@@ -199,11 +199,19 @@ def paint(line, w, focus):
                 "\033["
                 + ";".join(
                     (
+                        "7" if bg == "focus" else "27",
                         "1" if fg in ("title", "strong", "key", "dark") else "22",
                         "39"
-                        if bg == "base" and fg in ("base", "title", "strong")
+                        if bg in ("button", "focus", "active")
+                        or (
+                            bg == "base"
+                            and fg
+                            in ("base", "title", "strong", "key", "accent", "path")
+                        )
                         else rgb(38, INK.get(fg, INK["base"])),
-                        "49" if bg == "base" else rgb(48, PAPER.get(bg, PAPER["base"])),
+                        "49"
+                        if bg in ("base", "button", "focus", "active")
+                        else rgb(48, PAPER.get(bg, PAPER["base"])),
                     )
                 )
                 + "m"
@@ -373,6 +381,31 @@ class Layout:
             self.v.children.get(k, []), key=lambda a: a.endswith(".navpane")
         )
         role = p.get("role", "")
+        if self.v.graphical and p.get("key") == "reports":
+            from run_output import choices, artifacts
+
+            options = choices(artifacts(p))
+            if options:
+                return list(
+                    pack(
+                        [
+                            [Span(title, "key", event={"report": name}, key=k)]
+                            for title, name in options
+                        ],
+                        w,
+                    )
+                )
+        if (
+            self.v.graphical
+            and role == "test-diagnostics"
+            and any(self.v.nodes[i][0] == "code" for i in children)
+        ):
+            return [
+                line
+                for i in children
+                if self.v.nodes[i][0] != "code"
+                for line in self.build(i, w)
+            ] + [[Span("Stack trace", "key", event={"stack": True}, key=k)]]
         if (
             kind == "table"
             and p.get("cols")

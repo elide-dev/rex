@@ -153,6 +153,7 @@ class Graphics:
               if (html !== null) {
                 const old = document.querySelector('main');
                 const active = old?.querySelector('.tab.active')?.dataset.tab;
+                const choice = old?.querySelector('.report-choice.chosen')?.textContent;
                 const regions = Array.from(old?.querySelectorAll('.scroll') || [], el => el.scrollTop);
                 const selected = old?.querySelector('tr.current')?.dataset.row;
                 const stop = old?.querySelector('.stop,.miss')?.textContent;
@@ -165,7 +166,7 @@ class Graphics:
                 }
                 const main = document.querySelector('main');
                 const same = main.querySelector('.tab.active')?.dataset.tab === active;
-                if (same) {
+                if (same && main.querySelector('.report-choice.chosen')?.textContent === choice) {
                   main.scrollTop = top;
                   main.querySelectorAll('.scroll').forEach((el,i) => el.scrollTop = regions[i] || 0);
                 }
@@ -174,7 +175,7 @@ class Graphics:
                 if (focus && (!same || focus.textContent !== focused)) {
                   focus.scrollIntoView({block:'nearest'});
                 } else if (!focus && current && (!same || current.dataset.row !== selected)) {
-                  current.scrollIntoView({block:'nearest'});
+                  current.scrollIntoView({block:'nearest', container:'nearest'});
                 }
                 const mark = main.querySelector('.stop,.miss');
                 const region = mark?.closest('.scroll');

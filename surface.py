@@ -135,6 +135,8 @@ class View:
         self.file_list = False
         self.graphical = False
         self.sections = {}
+        self.output = "overview"
+        self.trace_open = False
 
     def collapsed(self, key):
         return self.sections.get(key, self.nodes[key][1].get("collapsed", False))
@@ -172,6 +174,8 @@ class View:
             self.remove(child)
         self.nodes.pop(key, None)
         self.sections.pop(key, None)
+        if self.parents.get(key) and key.endswith(".failure"):
+            self.trace_open = False
         if key in self.parents:
             parent = self.parents.pop(key)
             if parent in self.children:
@@ -480,6 +484,12 @@ class View:
     def activate(self, event, follow):
         self.cursor = None
         self.notice = ""
+        if "report" in event:
+            self.output = event["report"]
+            return b""
+        if "stack" in event:
+            self.trace_open = not self.trace_open
+            return b""
         if "section" in event:
             key = event["section"]
             self.sections[key] = not self.collapsed(key)
