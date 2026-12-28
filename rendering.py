@@ -415,6 +415,36 @@ class Layout:
             )
         ):
             return self.table(k, p, w)
+        if kind == "section" and isinstance(p.get("head"), list):
+            closed = self.v.collapsed(k)
+            line = [
+                Span(
+                    ("› " if closed else "⌄ ") + label(p["head"]),
+                    "strong",
+                    event={"section": k},
+                    key=k,
+                )
+            ]
+            return [line] + (
+                [] if closed else [row for j in children for row in self.build(j, w)]
+            )
+        if kind == "breadcrumb":
+            return list(
+                pack(
+                    [
+                        [
+                            Span(
+                                label(i),
+                                "path",
+                                event=dict(ev="select", id=k, item=i["id"]),
+                                key=k,
+                            )
+                        ]
+                        for i in p["items"]
+                    ],
+                    w,
+                )
+            )
         if kind == "section" and p.get("head") in children:
             head = p["head"]
             children.remove(head)

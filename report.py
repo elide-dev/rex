@@ -96,6 +96,25 @@ def code(p):
     return tag("pre", "", out)
 
 
+def article(p, action):
+    from markdown_it import MarkdownIt
+
+    def fence(src, lang, attrs):
+        return "\n".join(highlight(src, lang, ""))
+
+    md = MarkdownIt("commonmark", {"html": False, "highlight": fence}).enable("table")
+
+    def link(tokens, idx, *_):
+        href = tokens[idx].attrGet("href") or ""
+        attrs = action({"href": href}) if href.startswith("elide://help?") else ""
+        return f'<span class="doc-link" {attrs}>'
+
+    md.renderer.rules["link_open"] = link
+    md.renderer.rules["link_close"] = lambda *_: "</span>"
+    md.renderer.rules["image"] = lambda tokens, i, *_: text(tokens[i].content)
+    return md.render(label(p))
+
+
 def partition(items, x=0, y=0, w=100, h=100):
     """Binary treemap. Split the longer axis close to half the measured lines."""
     if not items:
@@ -422,7 +441,39 @@ class Report:
                 return tag("div", "col test-diagnostics", body)
         if role == "test-list":
             children = [i for i in children if self.v.nodes[i][1].get("key") != "about"]
-        if kind == "section" and p.get("head") in children:
+        if kind == "md":
+            return tag("article", "article", article(p, self.action))
+        if kind == "breadcrumb":
+            trail = []
+            previous = None
+            for item in p["items"]:
+                if label(item) != previous:
+                    trail.append(
+                        tag(
+                            "span",
+                            "crumb",
+                            text(item),
+                            self.action(dict(ev="select", id=k, item=item["id"])),
+                        )
+                    )
+                previous = label(item)
+            body = "　›　".join(trail)
+        elif role == "help-search":
+            body = tag(
+                "span", "search-text", text(p.get("text") or p.get("placeholder"))
+            ) + tag("kbd", "", "/")
+            attr = self.action({"search": True})
+        elif kind == "section" and isinstance(p.get("head"), list):
+            closed = self.v.collapsed(k)
+            body = tag(
+                "div",
+                "nav-head",
+                ("›　" if closed else "⌄　") + self.spans(p["head"]),
+                self.action({"section": k}),
+            )
+            if closed:
+                children = []
+        elif kind == "section" and p.get("head") in children:
             head = p["head"]
             children.remove(head)
             body = self.node(head)
@@ -449,7 +500,12 @@ class Report:
         elif kind == "item":
             attr = self.action(dict(ev="select", id=self.v.parents[k], item=k))
             body = text(p.get("label"))
-            if self.v.nodes[self.v.parents[k]][1].get("selected") == k:
+            if p.get("detail"):
+                body += tag("div", "muted search-detail", text(p["detail"]))
+            selected = self.v.nodes[self.v.parents[k]][1].get("selected", "")
+            if selected and (
+                selected == k or selected.rsplit(".", 1)[-1] == p.get("key")
+            ):
                 cls += " current"
         elif kind == "text":
             body = self.spans(p)
@@ -488,6 +544,7 @@ class Report:
                 "pause": "∥",
                 "stop": "□",
                 "redo": "↷",
+                "arrow-left": "←",
                 "arrow-up": "↑",
                 "arrow-down": "↓",
                 "pin": "⌖",
@@ -561,6 +618,8 @@ class Report:
         elif kind not in ("col", "row", "buttons", "scroll", "icon"):
             for _, value, event in self.v.rows(k, descend=False):
                 body += tag("div", "text", text(value), self.action(event))
+        if p.get("key") == "navpane":
+            cls += " scroll navpane"
         if p.get("key") == "frames-split":
             cls += " split"
         if role in ("test-layout", "coverage-layout"):

@@ -134,6 +134,7 @@ class View:
         self.destinations = {}
         self.file_list = False
         self.graphical = False
+        self.doc_scroll = []
         self.sections = {}
         self.output = "overview"
         self.trace_open = False
@@ -199,6 +200,8 @@ class View:
             self.add(args[2], args[0], args[1])
         elif name == "del":
             self.remove(key)
+        elif name == "scroll" and key == "main.body.page.doc" and self.graphical:
+            self.doc_scroll.append(args[0])
         elif key in self.nodes:
             props = self.nodes[key][1]
             if name == "move":
@@ -251,6 +254,14 @@ class View:
         self.chunks.clear()
         if verb == b"q":
             if msg.get("q") == "hello":
+                from graphics import enabled
+                import importlib.util
+
+                extra = (
+                    ["md", "breadcrumb"]
+                    if enabled() and importlib.util.find_spec("markdown_it")
+                    else []
+                )
                 return packet(
                     b"r",
                     r="hello",
@@ -259,7 +270,8 @@ class View:
                     cols=cols,
                     credits=2,
                     features=["flow"],
-                    kinds="row col text button table chart list item tabs input picker scroll stats badge code markdown ansi card empty section progress meter kv".split(),
+                    kinds="row col text button table chart list item tabs input picker scroll stats badge code markdown ansi card empty section progress meter kv".split()
+                    + extra,
                 )
             if msg.get("q") == "blobs":
                 return packet(b"r", r="blobs", have=[])
@@ -312,6 +324,8 @@ class View:
                     event = {"href": p["href"]}
                 else:
                     event = dict(ev="action", id=key, act=action)
+        if p.get("role") == "help-search":
+            event = {"search": True}
         if kind == "item":
             event = dict(ev="select", id=self.parents[key], item=key)
         if kind in ("input", "editor", "textarea"):
@@ -484,6 +498,8 @@ class View:
     def activate(self, event, follow):
         self.cursor = None
         self.notice = ""
+        if "search" in event:
+            return b"/"
         if "report" in event:
             self.output = event["report"]
             return b""

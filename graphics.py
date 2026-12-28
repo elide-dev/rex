@@ -116,6 +116,7 @@ class Graphics:
         except Exception:
             self.driver.stop()
             raise
+        self.doc_scroll = []
         self.hover_changed = False
         self.last = None
         self.ident = 2
@@ -127,6 +128,7 @@ class Graphics:
         self.driver.stop()
 
     def draw(self, view, h, w):
+        self.doc_scroll, view.doc_scroll = view.doc_scroll, []
         return self.render(Report(view), h, w)
 
     def render(self, report, h, w):
@@ -134,7 +136,12 @@ class Graphics:
         self.events = report.events
         x, y = pixels(h, w)
         state = content, h, w, x, y
-        if state == self.last and not self.scroll and not self.hover_changed:
+        if (
+            state == self.last
+            and not self.scroll
+            and not self.hover_changed
+            and not self.doc_scroll
+        ):
             return b""
         if self.last is None or self.last[1:] != state[1:]:
             # A CSS pixel is a point on Retina displays. Keep the physical
@@ -149,12 +156,13 @@ class Graphics:
             )
 
         self.page.evaluate(
-            """([html, delta, pointer]) => {
+            """([html, delta, pointer, commands]) => {
               if (html !== null) {
                 const old = document.querySelector('main');
                 const active = old?.querySelector('.tab.active')?.dataset.tab;
                 const choice = old?.querySelector('.report-choice.chosen')?.textContent;
                 const regions = Array.from(old?.querySelectorAll('.scroll') || [], el => el.scrollTop);
+                const topic=old?.querySelector('.help-nav .current')?.textContent;
                 const selected = old?.querySelector('tr.current')?.dataset.row;
                 const stop = old?.querySelector('.stop,.miss')?.textContent;
                 const focused = old?.querySelector('[data-focus]')?.textContent;
@@ -170,6 +178,11 @@ class Graphics:
                   main.scrollTop = top;
                   main.querySelectorAll('.scroll').forEach((el,i) => el.scrollTop = regions[i] || 0);
                 }
+                for (const area of main.querySelectorAll('.navpane,.help-results')) {
+                  const row=area.querySelector('.current');
+                  if (row && (row.textContent!==topic || area.classList.contains('help-results')))
+                    row.scrollIntoView({block:'nearest',container:'nearest'});
+                }
                 const focus = document.querySelector('[data-focus]');
                 const current = main.querySelector('tr.current');
                 if (focus && (!same || focus.textContent !== focused)) {
@@ -183,14 +196,24 @@ class Graphics:
                   region.scrollTop += mark.getBoundingClientRect().top
                     - region.getBoundingClientRect().top - region.clientHeight/2;
               }
+              const doc=document.querySelector('.help-doc');
+              if (doc) for (const cmd of commands) {
+                const amount={'start':-doc.scrollHeight,'end':doc.scrollHeight,'page-down':doc.clientHeight*.9,'page-up':-doc.clientHeight*.9,'line-up':-30,'line-down':30};
+                doc.scrollTop+=amount[cmd] || 0;
+              }
               if (delta) {
-                const region = pointer && document.elementFromPoint(...pointer)?.closest('.scroll');
+                const region = pointer ? document.elementFromPoint(...pointer)?.closest('.scroll') : doc;
                 const top = region?.scrollTop;
                 if (region) region.scrollTop += delta;
                 if (!region || region.scrollTop === top) document.querySelector('main').scrollTop += delta;
               }
             }""",
-            [content if state != self.last else None, self.scroll, self.pointer],
+            [
+                content if state != self.last else None,
+                self.scroll,
+                self.pointer,
+                self.doc_scroll,
+            ],
         )
         self.scroll = 0
         self.pointer = None
