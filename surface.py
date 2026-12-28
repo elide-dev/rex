@@ -1,7 +1,6 @@
 """Render Elide's structured PTY output in a Rex terminal block."""
 
 import errno
-import importlib.util
 import json
 import math
 import os
@@ -565,14 +564,10 @@ def run(command, follow=None):
     buf = bytearray()
     active = probing = False
     graphics = None
-    mode = os.getenv("ELIDE_REX_GRAPHICS", "auto")
-    want_graphics = command[1:3] in (["tern", "project"], ["tern", "debug"]) and (
-        mode == "1"
-        or (
-            mode == "auto"
-            and os.getenv("REX_BLOCK")
-            and importlib.util.find_spec("playwright") is not None
-        )
+    from graphics import enabled
+
+    want_graphics = (
+        command[1:3] in (["tern", "project"], ["tern", "debug"]) and enabled()
     )
     dimensions = None
     previous = []

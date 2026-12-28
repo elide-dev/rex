@@ -115,7 +115,7 @@ def coverage_rows(root):
         yield row(f"{ratio(file['covered'], file['total'])}  {file['path']}", **actions)
 
 
-def timeline(spans, explicit=False):
+def timeline(spans, explicit=False, *, timing=False):
     """Position spans on one time axis and infer nesting separately per thread."""
     spans = sorted(
         (float(a), -float(b), str(lane), str(title), str(detail))
@@ -136,10 +136,22 @@ def timeline(spans, explicit=False):
         left = min(23, int((a - start) * scale))
         width = max(1, min(24 - left, round((b - a) * scale)))
         bar = (" " * left + "█" * width).ljust(24)
-        yield row(
+        item = row(
             f"{'  ' * depth}{title}  {b - a:.2f} ms",
             detail=f"{bar}  +{a - start:.2f} ms · {lane} · {detail}",
         )
+        if timing:
+            item.update(
+                start=a - start,
+                duration=b - a,
+                lane=lane,
+                depth=(len(title) - len(title.lstrip())) // 2
+                if explicit
+                else len(stack),
+                name=title.strip(),
+                category=detail,
+            )
+        yield item
         if not explicit:
             stack.append(b)
 
@@ -203,11 +215,11 @@ def otlp_spans(data):
         )
 
 
-def trace_rows(data):
+def trace_rows(data, *, timing=False):
     spans = []
     active = {}
     if isinstance(data, dict) and "resourceSpans" in data:
-        yield from timeline(otlp_spans(data), explicit=True)
+        yield from timeline(otlp_spans(data), explicit=True, timing=timing)
         return
     else:
         for event in data.get("traceEvents", []) if isinstance(data, dict) else data:
@@ -231,7 +243,7 @@ def trace_rows(data):
                         event.get("cat", ""),
                     )
                 )
-    yield from timeline(spans)
+    yield from timeline(spans, timing=timing)
 
 
 def build_rows(root):

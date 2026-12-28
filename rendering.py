@@ -78,7 +78,7 @@ INK = dict(
     accent="c4b5fd",
     key="c4b5fd",
     path="c4b5fd",
-    success="7ccf8a",
+    success="83af91",
     error="f87171",
     pending="e5c07b",
     warning="e5c07b",
@@ -92,7 +92,7 @@ PAPER = dict(
     active="241d38",
     error="361e27",
     pending="382c18",
-    success="142c1b",
+    success="14201b",
     focus="c4b5fd",
     code="141419",
 )
@@ -522,18 +522,7 @@ class Layout:
         if kind == "card" and w >= 32 and self.height >= 28:
             lines = self.contents(k, w - 4, kind, p, children, role)
 
-            def edge(a, b):
-                return [Span(a + "─" * (w - 2) + b, "rule")]
-
-            framed = [edge("╭", "╮")]
-            for line in lines:
-                inner = [replace(s, bg="panel") if s.bg == "base" else s for s in line]
-                framed.append(
-                    [Span("│", "rule"), Span(" ", bg="panel")]
-                    + pad(fit(inner, w - 4), w - 3, "panel")
-                    + [Span("│", "rule")]
-                )
-            return framed + [edge("╰", "╯")]
+            return [[Span(" ")] + line for line in lines]
         return self.contents(k, w, kind, p, children, role)
 
     def contents(self, k, w, kind, p, children, role):

@@ -2,12 +2,22 @@
 
 import base64
 import fcntl
+import importlib.util
 import struct
 import termios
 import os
 from pathlib import Path
 import re
 from report import Report
+
+
+def enabled():
+    mode = os.getenv("ELIDE_REX_GRAPHICS", "auto")
+    return mode == "1" or (
+        mode == "auto"
+        and os.getenv("REX_BLOCK")
+        and importlib.util.find_spec("playwright") is not None
+    )
 
 
 def stylesheet():
@@ -110,7 +120,9 @@ class Graphics:
         self.driver.stop()
 
     def draw(self, view, h, w):
-        report = Report(view)
+        return self.render(Report(view), h, w)
+
+    def render(self, report, h, w):
         content = report.html()
         self.events = report.events
         x, y = pixels(h, w)
@@ -166,6 +178,7 @@ class Graphics:
             "Page.captureScreenshot",
             dict(
                 format="png",
+                optimizeForSpeed=True,
                 clip=dict(
                     x=0,
                     y=0,

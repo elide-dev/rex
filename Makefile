@@ -10,6 +10,13 @@ devices:
 ifeq ($(shell uname -sm),Darwin arm64)
 	bun scripts/build-ios.ts
 endif
+.PHONY: graphics test-graphics
+graphics:
+	python3 -m venv .dev/graphics
+	.dev/graphics/bin/python3 -m pip install playwright==1.66.0 pypng==0.20220715.0 websockets==17.0
+	.dev/graphics/bin/python3 -m playwright install --only-shell chromium
+test-graphics:
+	ELIDE_REX_TEST_GRAPHICS=1 .dev/graphics/bin/python3 -m unittest discover -s tests -p 'test_graphics.py'
 test-public:
 	bun test tests
 	python3 -m unittest discover -s tests

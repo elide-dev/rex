@@ -50,6 +50,20 @@ elide-rex trace FILE | preview FILE | compose FILE | android COMMAND | ios COMMA
 Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         return 0
     mode, *rest = args
+    # The optional renderer lives in a checkout-local environment. Do not
+    # change the user's shell, the runtime PATH or redirected commands.
+    graphics = ROOT / ".dev/graphics"
+    python = graphics / "bin/python3"
+    if (
+        not BUNDLED
+        and mode in ("tests", "debug", "trace")
+        and os.getenv("REX_BLOCK")
+        and os.getenv("ELIDE_REX_GRAPHICS") != "0"
+        and all(os.isatty(i) for i in (0, 1, 2))
+        and Path(sys.prefix).resolve() != graphics.resolve()
+        and python.is_file()
+    ):
+        os.execv(python, [str(python), str(LAUNCHER), *args])
     if mode in ("android", "ios"):
         binary = DIST / ("elide-rex-" + mode)
         os.execv(binary, [str(binary), *(rest or ["list"])])
@@ -63,11 +77,10 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
     if mode == "trace" and len(rest) == 1:
         import curses
         from inspector import launch
-        from workspace import panel
-        from workspace import trace_view
+        from workspace import load_trace, trace_rows, trace_view
 
         try:
-            rows = list(panel(root, "trace", rest[0]))
+            rows = list(trace_rows(load_trace(root, root / rest[0]), timing=True))
         except (
             KeyError,
             TypeError,
@@ -79,6 +92,13 @@ Use ELIDE_RUNTIME to choose Elide and ELIDE_REX_SDK for notebook sessions.""")
         if not rows:
             raise ValueError("No timed spans in this trace")
         if sys.stdout.isatty() and sys.stdin.isatty():
+            from graphics import enabled
+
+            if enabled():
+                from trace_report import show
+
+                if show(rows, Path(rest[0]).name):
+                    return 0
             curses.wrapper(launch, trace_view, rows)
         else:
             for row in rows:

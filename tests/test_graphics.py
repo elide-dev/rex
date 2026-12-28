@@ -137,3 +137,24 @@ class ReportTests(unittest.TestCase):
                 g.input(v, b"\033[5~", h, None)
                 with patch("graphics.pixels", return_value=(14 * w, 28 * h)):
                     g.draw(v, h, w)
+
+
+class TraceTests(unittest.TestCase):
+    def test_overlap_zoom_and_lane_identity(self):
+        from trace_report import Trace
+        from workspace import trace_rows
+
+        events = [
+            dict(ph="X", ts=a, dur=b, name=name)
+            for a, b, name in [
+                (0, 2000, "outer"),
+                (10, 200, "<first>"),
+                (100, 500, "second"),
+            ]
+        ]
+        trace = Trace(list(trace_rows(events, timing=True)), "example.json")
+        self.assertEqual(trace.lanes[0][1], [[0], [1], [2]])
+        self.assertIn("&lt;first&gt;", trace.html())
+        trace.input(b"j", 20, None)
+        trace.activate("zoom", None)
+        self.assertIn("Reset zoom", trace.html())
