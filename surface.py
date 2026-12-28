@@ -733,6 +733,11 @@ def run(command, follow=None):
                 if not data or data == b"\x1d":
                     os.killpg(pid, signal.SIGHUP)
                     break
+                if graphics and not dirty:
+                    motion = graphics.motion(data)
+                    if motion is not None:
+                        write(1, motion)
+                        continue
                 if graphics:
                     data = graphics.input(view, data, height, follow)
                 elif active:

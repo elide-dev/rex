@@ -165,7 +165,11 @@ def show(rows, name):
                 data = os.read(0, 4096)
                 if data in (b"", b"q", b"\033", b"\035", b"\003"):
                     return True
-                renderer.input(trace, data, h, None)
+                motion = renderer.motion(data)
+                if motion is not None:
+                    write(1, motion)
+                else:
+                    renderer.input(trace, data, h, None)
     finally:
         termios.tcsetattr(0, termios.TCSADRAIN, old)
         write(1, renderer.disable + b"\033[?25h\033[?1049l")

@@ -222,6 +222,11 @@ class Graphics:
         self.pointer = None
         self.hover_changed = False
         self.last = state
+        return self.capture()
+
+    def capture(self):
+        _, h, w, x, y = self.last
+        self.hover_changed = False
         # Capture the precise backing rectangle, without rounding to full cells.
         shot = self.cdp.send(
             "Page.captureScreenshot",
@@ -239,6 +244,29 @@ class Graphics:
         )
         self.ident = 3 - self.ident
         return b"".join(transmit(shot["data"].encode("ascii"), w, h, self.ident))
+
+    def hover(self, point):
+        self.hover_changed |= self.page.evaluate(
+            """([x,y]) => {
+                      const prev = document.querySelector('[data-hover]');
+                      const next = document.elementFromPoint(x,y)?.closest('[data-id],.line');
+                      if ((prev || null) === (next || null)) return false;
+                      prev?.removeAttribute('data-hover');
+                      next?.setAttribute('data-hover','');
+                      const title = document.querySelector('.coverage-caption');
+                      if (title) title.textContent = next?.dataset.summary || 'Line coverage by file';
+                      return true;
+                    }""",
+            point,
+        )
+
+    def motion(self, data):
+        """Coalesce successive moves. A hover never changes Elide's layout."""
+        if not self.last or not re.fullmatch(rb"(?:\033\[<35;\d+;\d+M)+", data):
+            return None
+        x, y = data.rsplit(b";", 2)[1:]
+        self.hover([(int(x) - 0.5) * self.cell[0], (int(y[:-1]) - 0.5) * self.cell[1]])
+        return self.capture() if self.hover_changed else b""
 
     def input(self, view, data, h, follow):
         for scheme in re.findall(rb"\x1b\[\?997;([12])n", data):
@@ -258,26 +286,15 @@ class Graphics:
                 max(1, h - 5) * self.cell[1] * (1 if data == b"\033[6~" else -1)
             )
             return b""
-        if data.startswith(b"\033[<"):
+        if b"\033[<" in data:
+            keys = re.sub(rb"\033\[<\d+;\d+;\d+[mM]", b"", data)
             for button, x, y in re.findall(rb"\033\[<(\d+);(\d+);(\d+)M", data):
                 point = [(int(x) - 0.5) * self.cell[0], (int(y) - 0.5) * self.cell[1]]
                 if button in (b"64", b"65"):
                     self.pointer = point
                     self.scroll += 48 if button == b"65" else -48
                 if button == b"35":
-                    self.hover_changed |= self.page.evaluate(
-                        """([x,y]) => {
-                      const prev = document.querySelector('[data-hover]');
-                      const next = document.elementFromPoint(x,y)?.closest('[data-id],.line');
-                      if ((prev || null) === (next || null)) return false;
-                      prev?.removeAttribute('data-hover');
-                      next?.setAttribute('data-hover','');
-                      const title = document.querySelector('.coverage-caption');
-                      if (title) title.textContent = next?.dataset.summary || 'Line coverage by file';
-                      return true;
-                    }""",
-                        point,
-                    )
+                    self.hover(point)
                 if button != b"0":
                     continue
                 index = self.page.evaluate(
@@ -286,6 +303,8 @@ class Graphics:
                 )
                 if index is not None:
                     event = self.events[int(index)]
-                    return view.activate(event, follow)
-            return b""
+                    return view.activate(event, follow) + (
+                        view.input(keys, h, follow) if keys else b""
+                    )
+            return view.input(keys, h, follow) if keys else b""
         return view.input(data, h, follow)
