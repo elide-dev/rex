@@ -1,5 +1,6 @@
 """Optional 2x report renderer for terminals supporting Kitty graphics."""
 
+import base64
 import fcntl
 import struct
 import termios
@@ -7,6 +8,36 @@ import os
 from pathlib import Path
 import re
 from report import Report
+
+
+def stylesheet():
+    """Read only local design assets. Standalone installs retain CSS fallbacks."""
+    root = Path(__file__).resolve().parent
+    components = Path(
+        os.getenv("ELIDE_REX_COMPONENTS", root.parent / "elide-components")
+    )
+    tokens = components / "packages/tokens"
+    source = tokens / "src/tokens.css"
+    css = source.read_text() if source.is_file() else ""
+    for name in ("inter", "instrument-sans", "jetbrains-mono"):
+        for parent in (tokens, components):
+            font = (
+                parent
+                / "node_modules/@fontsource-variable"
+                / name
+                / "files"
+                / f"{name}-latin-wght-normal.woff2"
+            )
+            if font.is_file():
+                family = {
+                    "inter": "Inter",
+                    "instrument-sans": "Instrument Sans",
+                    "jetbrains-mono": "JetBrains Mono",
+                }[name]
+                data = base64.b64encode(font.read_bytes()).decode()
+                css += f"@font-face{{font-family:'{family} Variable';font-weight:100 900;src:url(data:font/woff2;base64,{data}) format('woff2')}}"
+                break
+    return css + (root / "report.css").read_text()
 
 
 def transmit(encoded, cols, rows, ident):
@@ -49,10 +80,16 @@ class Graphics:
             self.cdp = self.page.context.new_cdp_session(self.page)
             self.page.set_default_timeout(3000)
             self.page.set_content(
-                """<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>"""
-                + Path(__file__).with_name("report.css").read_text()
-                + "</style>"
+                """<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:">"""
             )
+            self.page.add_style_tag(content=stylesheet())
+            self.page.evaluate("""() => {
+              const scheme = matchMedia('(prefers-color-scheme: dark)');
+              const set = () => document.documentElement.dataset.theme = scheme.matches ? 'dark' : 'light';
+              set();
+              scheme.addEventListener('change', set);
+              return Promise.all(Array.from(document.fonts, font => font.load()));
+            }""")
         except Exception:
             self.driver.stop()
             raise
