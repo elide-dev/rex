@@ -157,6 +157,13 @@ class ReportTests(unittest.TestCase):
             rect = g.page.locator(".button").first.bounding_box()
             g.hover([rect["x"] + 4, rect["y"] + 4])
             self.assertTrue(g.capture())
+            original = g.page.query_selector(".button")
+            v.apply(["set", "go", {"text": "Restart"}])
+            with patch.object(g, "snapshot", wraps=g.snapshot) as shot:
+                self.assertTrue(g.draw(v, 27, 44))
+                self.assertEqual(shot.call_count, 1)
+            self.assertIn("Restart", original.inner_text())
+            self.assertTrue(g.page.locator(".button[data-hover]").count())
             assembled = b"".join(rgba(data) for _, data in g.grid.bands.values())
             self.assertTrue(
                 assembled == rgba(g.snapshot(0, 756)),

@@ -185,7 +185,8 @@ class Graphics:
             and not self.doc_scroll
         ):
             return b""
-        if self.last is None or self.last[1:] != state[1:]:
+        reset = self.last is None or self.last[1:] != state[1:]
+        if reset:
             # A CSS pixel is a point on Retina displays. Keep the physical
             # output exact even when an odd pixel is left at the right edge.
             self.scale = 2 if y / h >= 22 else 1
@@ -206,6 +207,7 @@ class Graphics:
                     self.scroll,
                     self.pointer,
                     self.doc_scroll,
+                    reset,
                 ],
             )
         )
